@@ -1,0 +1,54 @@
+name: Fehler melden
+description: Etwas funktioniert nicht so, wie es soll
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Danke, dass du dir die Zeit nimmst. Schau bitte zuerst in die [offenen Issues](https://github.com/MaximilianGT500/relais/issues) und unter [Wenn etwas nicht klappt](https://github.com/MaximilianGT500/relais/blob/main/docs/installation.md#wenn-etwas-nicht-klappt).
+        Sicherheitslücken meldest du bitte vertraulich, wie in der [SECURITY.md](https://github.com/MaximilianGT500/relais/blob/main/SECURITY.md) beschrieben.
+  - type: input
+    id: version
+    attributes:
+      label: Version von Relais
+      description: Zeigt `sudo relais status` oder `docker compose exec relais relais version`.
+      placeholder: 1.2.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Installation
+      options:
+        - Installationsskript
+        - Docker Compose
+        - Node.js ohne Docker
+    validations:
+      required: true
+  - type: input
+    id: mailcow
+    attributes:
+      label: Version von Mailcow
+      description: Steht in Mailcow unten auf jeder Seite.
+      placeholder: 2026-12
+  - type: textarea
+    id: what
+    attributes:
+      label: Was ist passiert?
+      description: Was hast du gemacht, was ist passiert und was hättest du erwartet?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Schritte zum Nachstellen
+      placeholder: |
+        1. Seite „Domains“ öffnen
+        2. Bei SPF auf „Ändern“ klicken
+        3. …
+  - type: textarea
+    id: logs
+    attributes:
+      label: Protokoll
+      description: Passende Zeilen aus `sudo relais logs` oder `docker compose logs relais`. Nimm vorher Passwörter, Schlüssel und fremde E-Mail-Adressen heraus.
+      render: shell

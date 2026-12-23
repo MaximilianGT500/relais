@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DIR="${RELAIS_DIR:-/opt/relais}"
+REPO="MaximilianGT500/relais"
+RAW="${RELAIS_RAW:-https://raw.githubusercontent.com/$REPO/main}"
+
+bold=""
+green=""
+yellow=""
+red=""
+reset=""
+if [ -t 1 ]; then
+  bold=$'\033[1m'
+  green=$'\033[32m'
+  yellow=$'\033[33m'
+  red=$'\033[31m'
+  reset=$'\033[0m'
+fi
+
+ok() { printf '%s✓%s %s\n' "$green" "$reset" "$*"; }
+warn() { printf '%s!%s %s\n' "$yellow" "$reset" "$*"; }
+fail() {
+  printf '%sFehler:%s %s\n' "$red" "$reset" "$*" >&2
+  exit 1
+}
+
+[ "$(id -u)" -eq 0 ] || fail "Starte den Befehl mit sudo, zum Beispiel: sudo relais ${1:-help}"
+[ -f "$DIR/compose.yaml" ] || fail "In $DIR liegt keine Installation von Relais."
+command -v docker >/dev/null 2>&1 || fail "Docker fehlt auf diesem Server."
+
+compose() { (cd "$DIR" && docker compose "$@"); }
+env_get() { sed -n "s/^$1=//p" "$DIR/.env" 2>/dev/null | tail -n 1 || true; }
+
+agree() {
+  local answer=""
+  printf '%s (j/n) ' "$1"
+  IFS= read -r answer || answer=""
+  case "$answer" in j | J | ja | Ja | y | Y | yes) return 0 ;; *) return 1 ;; esac
+}
+
+state() {
+  local id
+  id="$(compose ps -q relais 2>/dev/null | head -n 1)"
+  if [ -z "$id" ]; then
+    printf 'gestoppt'
+    return 0
+  fi
+  docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null || printf 'unbekannt'
+}
+
+wait_ready() {
+  local _
+  for _ in $(seq 1 60); do
+    if [ "$(state)" = "healthy" ]; then return 0; fi
+    sleep 1
+  done
+  compose logs --tail=20 relais
+  fail "Relais ist nicht hochgekommen, die letzten Zeilen aus dem Protokoll stehen oben."
+}
+
+address() {
+  local public bind port
+  public="$(env_get PUBLIC_URL)"
+  bind="$(env_get RELAIS_BIND)"
+  port="$(env_get RELAIS_PORT)"
+  case "${bind:-127.0.0.1}" in
+    0.0.0.0 | ::) bind="$(hostname -I 2>/dev/null | awk '{ print $1 }')" ;;
+  esac
+  printf '%s' "${public:-http://${bind:-127.0.0.1}:${port:-8095}}"
+}
+
+inside() {
+  local flags=(-T)
+  if [ -t 0 ] && [ -t 1 ]; then flags=(); fi
+  if [ -n "$(compose ps -q relais 2>/dev/null)" ]; then
+    compose exec "${flags[@]}" relais relais "$@"
+  else
+    compose run --rm --no-deps --name relais-cli "${flags[@]}" relais relais "$@"
+  fi
+}
+
+code() {
+  local found
+  found="$(compose logs --no-log-prefix relais 2>/dev/null | sed -n 's/.*Einrichtungscode: \([A-Z0-9]*\).*/\1/p' | tail -n 1)"
+  if [ "$(state)" != "healthy" ]; then fail "Relais läuft gerade nicht. Starte es mit: sudo relais start"; fi
+  if inside users </dev/null | grep -q '^Es gibt noch keinen Zugang' && [ -n "$found" ]; then
+    printf 'Einrichtungscode: %s%s%s\nAdresse: %s\n' "$bold" "$found" "$reset" "$(address)"
+  else
+    printf 'Relais ist schon eingerichtet. Ein vergessenes Passwort setzt du zurück mit: sudo relais password <name>\n'
+  fi
+}
+
+status() {
+  local current newest state
+  state="$(state)"
+  case "$state" in
+    healthy) ok "Relais läuft" ;;
+    gestoppt) warn "Relais ist angehalten, starte es mit: sudo relais start" ;;
+    *) warn "Relais meldet den Zustand $state, mehr zeigt: sudo relais logs" ;;
+  esac
+  printf '  Adresse    %s\n' "$(address)"
+  if [ "$state" = "healthy" ]; then
+    current="$(inside version </dev/null | tr -d '\r')"
+    printf '  Version    %s\n' "$current"
+    printf '  Daten      %s\n' "$(compose exec -T relais du -sh /data 2>/dev/null </dev/null | awk '{ print $1 }')"
+    newest="$(curl -fsSL --max-time 5 "$RAW/package.json" 2>/dev/null | sed -n 's/^ *"version": "\([0-9.]*\)".*/\1/p' || true)"
+    if [ -n "$newest" ] && [ "$newest" != "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$newest" | sort -V | tail -n 1)" = "$newest" ]; then
+      warn "Version $newest ist da, einspielen mit: sudo relais update"
+    fi
+  fi
+  printf '  Ordner     %s\n' "$DIR"
+}
+
+update() {
+  local script
+  if [ -f "$DIR/Dockerfile" ]; then
+    if [ -d "$DIR/.git" ]; then
+      git -C "$DIR" pull --ff-only
+      exec bash "$DIR/install.sh" --update --dir "$DIR"
+    fi
+    fail "Relais läuft hier aus dem Quellcode. Spiel die neuen Dateien in $DIR ein und starte dann: sudo bash $DIR/install.sh --update"
+  fi
+  script="$(mktemp)"
+  curl -fsSL --retry 3 --max-time 60 "$RAW/install.sh" -o "$script" || fail "Das Installationsskript ließ sich nicht von GitHub laden."
+  bash "$script" --update --dir "$DIR"
+  rm -f "$script"
+}
+
+backup() {
+  local dir="${1:-$DIR/backups}" base
+  [ "$(state)" = "healthy" ] || fail "Relais läuft gerade nicht. Starte es mit: sudo relais start"
+  umask 077
+  mkdir -p "$dir"
+  dir="$(cd "$dir" && pwd)"
+  base="$dir/relais-$(date +%Y-%m-%d-%H%M%S).tar"
+  if ! compose exec -T relais relais backup </dev/null | gunzip >"$base" || ! tar -tf "$base" relais.db >/dev/null 2>&1; then
+    rm -f "$base"
+    fail "Die Sicherung hat nicht geklappt."
+  fi
+  if [ -f "$DIR/.env" ]; then tar -rf "$base" -C "$DIR" .env; fi
+  gzip "$base"
+  ok "Gesichert in $base.gz ($(du -h "$base.gz" | awk '{ print $1 }'))"
+  printf 'Darin stecken auch die Schlüssel zu deinen gespeicherten Zugangsdaten. Bewahr die Datei gut auf.\n'
+}
+
+restore() {
+  local file="${1:-}" done=0
+  [ -n "$file" ] || fail "Nenne die Sicherung, zum Beispiel: sudo relais restore $DIR/backups/relais-2026-12-23-120000.tar.gz"
+  [ -f "$file" ] || fail "Die Datei $file gibt es nicht."
+  file="$(cd "$(dirname "$file")" && pwd)/$(basename "$file")"
+  agree "Relais anhalten und den Stand aus $(basename "$file") einspielen?" || fail "Abgebrochen, es wurde nichts verändert."
+  compose stop relais
+  if compose run --rm --no-deps -T --name relais-cli relais relais restore <"$file"; then done=1; fi
+  compose up -d relais
+  wait_ready
+  [ "$done" -eq 1 ] || fail "Die Sicherung ließ sich nicht einspielen, Relais läuft mit dem bisherigen Stand weiter."
+  ok "Relais läuft mit dem Stand aus der Sicherung"
+}
+
+edit_env() {
+  local editor="${EDITOR:-}" before
+  if [ -z "$editor" ]; then
+    for editor in nano vim vi; do if command -v "$editor" >/dev/null 2>&1; then break; fi; done
+  fi
+  touch "$DIR/.env"
+  before="$(sha256sum "$DIR/.env")"
+  $editor "$DIR/.env"
+  if [ "$before" = "$(sha256sum "$DIR/.env")" ]; then
+    printf 'Nichts geändert.\n'
+    return 0
+  fi
+  compose config --quiet || fail "Die .env enthält einen Fehler, siehe oben. Relais läuft unverändert weiter."
+  compose up -d --remove-orphans
+  wait_ready
+  ok "Die Änderungen gelten jetzt"
+}
+
+uninstall() {
+  local volume mailcow
+  agree "Relais von diesem Server entfernen? Deine Daten bleiben vorerst erhalten." || fail "Abgebrochen."
+  volume="$(compose config --format json | tr -d '\n' | sed -n 's/.*"volumes": *{[^}]*"data": *{ *"name": *"\([^"]*\)".*/\1/p')"
+  compose --profile caddy down --remove-orphans
+  mailcow="$(docker ps --filter label=com.docker.compose.service=nginx-mailcow --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | head -n 1 || true)"
+  if [ -n "$mailcow" ] && [ -f "$mailcow/data/conf/nginx/relais.conf" ]; then
+    rm -f "$mailcow/data/conf/nginx/relais.conf"
+    (cd "$mailcow" && docker compose exec -T nginx-mailcow nginx -s reload >/dev/null 2>&1) || true
+    printf 'Mailcow liefert Relais nicht mehr aus. Die Domain steht noch unter ADDITIONAL_SAN in %s/mailcow.conf.\n' "$mailcow"
+  fi
+  rm -f "$0"
+  ok "Relais ist entfernt"
+  printf 'Die Einstellungen liegen noch in %s, die Daten im Volume %s. Endgültig löschst du sie mit:\n' "$DIR" "${volume:-relais_data}"
+  printf '  docker volume rm %s\n  rm -r %s\n' "${volume:-relais_data}" "$DIR"
+}
+
+help() {
+  printf '%sRelais auf diesem Server%s\n\n' "$bold" "$reset"
+  printf '  %-26s %s\n' \
+    "relais status" "Zustand, Version und Adresse" \
+    "relais logs" "Protokoll mitlesen" \
+    "relais start | stop" "Relais starten oder anhalten" \
+    "relais restart" "Relais neu starten" \
+    "relais env" "Einstellungen in der .env ändern und übernehmen" \
+    "relais update" "Daten sichern und auf die neueste Version aktualisieren" \
+    "relais backup [ordner]" "Daten sichern, Relais läuft dabei weiter" \
+    "relais restore <datei>" "Eine Sicherung einspielen" \
+    "relais code" "Einrichtungscode für den ersten Zugang" \
+    "relais users" "Alle Zugänge anzeigen" \
+    "relais password <name>" "Ein vergessenes Passwort zurücksetzen" \
+    "relais uninstall" "Relais entfernen, die Daten bleiben"
+}
+
+command="${1:-help}"
+if [ $# -gt 0 ]; then shift; fi
+case "$command" in
+  status) status ;;
+  logs)
+    cd "$DIR"
+    exec docker compose logs -f --tail=200 "${@:-relais}"
+    ;;
+  start)
+    compose up -d
+    wait_ready
+    ok "Relais läuft unter $(address)"
+    ;;
+  stop) compose stop ;;
+  restart)
+    compose restart relais
+    wait_ready
+    ok "Relais läuft unter $(address)"
+    ;;
+  env) edit_env ;;
+  update) update ;;
+  backup) backup "$@" ;;
+  restore) restore "$@" ;;
+  code) code ;;
+  users | password | version) inside "$command" "$@" ;;
+  uninstall) uninstall ;;
+  help | --help | -h) help ;;
+  *) fail "Den Befehl $command gibt es nicht. Alle Befehle zeigt: sudo relais help" ;;
+esac

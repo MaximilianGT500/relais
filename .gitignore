@@ -1,0 +1,9 @@
+/backups
+/data
+dist
+node_modules
+demo/public/data
+.env
+.compose.sha256
+compose.override.yaml
+compose.yaml.eigene

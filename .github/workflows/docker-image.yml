@@ -1,0 +1,138 @@
+name: Docker-Image
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: ghcr.io/maximiliangt500/relais
+
+jobs:
+  version:
+    name: Version bestimmen
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - name: Code holen
+        uses: actions/checkout@v7
+
+      - name: Version mit den veröffentlichten vergleichen
+        id: version
+        env:
+          MAIN: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        run: |
+          version="$(jq -r .version package.json)"
+          release=false
+          if [ "$MAIN" = "true" ] && [ -z "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then release=true; fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "release=$release" >>"$GITHUB_OUTPUT"
+          echo "Version $version, neue Veröffentlichung: $release" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  image:
+    name: Bauen und veröffentlichen
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Code holen
+        uses: actions/checkout@v7
+
+      - name: Buildx einrichten
+        uses: docker/setup-buildx-action@v4
+
+      - name: Image für den Test bauen
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: relais:test
+          build-args: VERSION=${{ needs.version.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start im Container prüfen
+        run: |
+          docker image ls relais:test --format 'Größe: {{.Size}}' | tee -a "$GITHUB_STEP_SUMMARY"
+          docker run -d --name relais-test --read-only --tmpfs /tmp --cap-drop ALL -p 127.0.0.1:8095:8095 relais:test
+          for _ in $(seq 1 60); do
+            if [ "$(docker inspect -f '{{.State.Health.Status}}' relais-test)" = "healthy" ]; then
+              curl -fsS http://127.0.0.1:8095/healthz
+              docker logs relais-test 2>&1 | grep 'Einrichtungscode'
+              docker exec relais-test relais users
+              docker exec relais-test relais backup | tar -tz
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs relais-test
+          exit 1
+
+      - name: Tags bestimmen
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,format=short
+            type=semver,pattern={{version}},value=v${{ needs.version.outputs.version }},enable=${{ needs.version.outputs.release }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ needs.version.outputs.version }},enable=${{ needs.version.outputs.release }}
+            type=semver,pattern={{major}},value=v${{ needs.version.outputs.version }},enable=${{ needs.version.outputs.release }}
+
+      - name: Bei der GitHub Container Registry anmelden
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Für amd64 und arm64 bauen und veröffentlichen
+        if: github.event_name != 'pull_request'
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ needs.version.outputs.version }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+
+  release:
+    name: Veröffentlichung anlegen
+    needs: [version, image]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Code holen
+        uses: actions/checkout@v7
+
+      - name: Eintrag aus dem Changelog veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          awk -v version="$VERSION" '/^## / { found = ($2 == version); next } found { print }' CHANGELOG.md |
+            sed -E "s#\]\(([A-Za-z][^:)]*\.md)#](https://github.com/$GITHUB_REPOSITORY/blob/v$VERSION/\1#g" >notes.md
+          test -s notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Relais $VERSION" --notes-file notes.md

@@ -1,0 +1,10 @@
+services:
+  relais:
+    networks:
+      - default
+      - mailcow
+
+networks:
+  mailcow:
+    name: ${MAILCOW_NETWORK:-mailcowdockerized_mailcow-network}
+    external: true

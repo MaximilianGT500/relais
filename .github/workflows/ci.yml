@@ -1,0 +1,93 @@
+name: Prüfung
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  code:
+    name: Code (Node.js ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 26]
+    steps:
+      - name: Code holen
+        uses: actions/checkout@v7
+
+      - name: Node.js einrichten
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Abhängigkeiten installieren
+        run: npm ci --no-audit --no-fund
+
+      - name: Formatierung prüfen
+        run: npx prettier --check .
+
+      - name: Typen prüfen
+        run: npm run check
+
+      - name: Tests
+        run: npm test
+
+      - name: Oberfläche bauen
+        run: npm run build
+
+  skripte:
+    name: Skripte und Compose
+    runs-on: ubuntu-latest
+    steps:
+      - name: Code holen
+        uses: actions/checkout@v7
+
+      - name: Skripte prüfen
+        run: |
+          shellcheck install.sh docker/relais docker/relais-host
+          bash install.sh --help
+          sudo bash install.sh --check --yes
+
+      - name: Compose-Dateien prüfen
+        run: |
+          docker compose config --quiet
+          COMPOSE_PROFILES=caddy DOMAIN=relais.example.com docker compose config --quiet
+          docker compose -f compose.yaml -f docker/mailcow.yml config --quiet
+          docker compose --env-file .env.example config --quiet
+
+  demo:
+    name: Demo für den Browser
+    runs-on: ubuntu-latest
+    steps:
+      - name: Code holen
+        uses: actions/checkout@v7
+
+      - name: Node.js einrichten
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Abhängigkeiten installieren
+        run: npm ci --no-audit --no-fund
+
+      - name: Demo bauen
+        run: npm run demo:build
+
+      - name: Demo ablegen
+        uses: actions/upload-artifact@v7
+        with:
+          name: relais-demo
+          path: demo/dist
+          retention-days: 14

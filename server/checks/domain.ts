@@ -1,0 +1,613 @@
+import { createPublicKey } from 'node:crypto'
+import { canonical, cleanHost, type RecordEdit } from '../../shared/records.ts'
+import type { CheckState, DomainCheck, DomainReport, RecordCheck, RecordState, ServerAddress, ServerReport } from '../../shared/types.ts'
+import { describeError } from '../lib/http.ts'
+import type { NetworkTools } from '../sources/network.ts'
+import { amendSpf, SpfChecker } from './spf.ts'
+
+export interface DkimExpectation {
+  selector: string
+  record: string | null
+  origin: 'mailcow' | 'ses' | 'settings'
+  target?: string
+}
+
+export interface SenderService {
+  title: string
+  include: string
+}
+
+export interface DomainInput {
+  domain: string
+  hostname: string
+  addresses: string[]
+  selectors: DkimExpectation[]
+  fingerprints: { spki: string; certificate: string } | null
+  senders?: SenderService[]
+  mailFrom?: { domain: string; region: string } | null
+  reportAddress?: string | null
+  ownDomains?: string[]
+}
+
+export interface ServerInput {
+  hostname: string
+  addresses: string[]
+  fixed: boolean
+  issuer: string | null
+}
+
+const POLICIES: Record<string, string> = { none: 'nur beobachten', quarantine: 'in den Spam-Ordner', reject: 'ablehnen' }
+const ORDER: CheckState[] = ['fail', 'warn', 'unknown', 'info', 'ok']
+
+export function parseTags(record: string): Record<string, string> {
+  const tags: Record<string, string> = {}
+  for (const part of record.split(';')) {
+    const index = part.indexOf('=')
+    if (index > 0) tags[part.slice(0, index).trim().toLowerCase()] = part.slice(index + 1).trim()
+  }
+  return tags
+}
+
+function describe(records: RecordCheck[]): string | null {
+  const shown = records.filter((record) => record.live.length > 0)
+  if (shown.length === 0) return null
+  if (records.length === 1) return shown[0]!.live.join('\n')
+  return shown.map((record) => `${record.name} ${record.type} ${record.live.join(', ')}`).join('\n')
+}
+
+function check(id: DomainCheck['id'], title: string, state: CheckState, summary: string, rest: Partial<DomainCheck> = {}): DomainCheck {
+  const records = rest.records ?? []
+  return { id, title, state, summary, notes: [], setup: null, ...rest, records, record: rest.record ?? describe(records) }
+}
+
+const DIRECT = new Set(['A', 'AAAA', 'CNAME'])
+
+const replacement = (type: string, name: string, add: string[]): RecordEdit => ({
+  type,
+  name,
+  remove: { prefix: '' },
+  add,
+  ...(DIRECT.has(type) && add.length > 0 ? { proxied: false } : {}),
+})
+
+function entry(type: string, name: string, live: string[], rest: { state?: RecordState; want?: string | null; edits?: RecordEdit[] } = {}) {
+  const { want = null, state = 'ok', edits } = rest
+  const fallback: RecordEdit[] = want === null ? [] : [replacement(type, name, [want])]
+  const sorted = live.toSorted((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+  return { type, name, state, live: sorted, want, edits: edits ?? fallback, pending: null } satisfies RecordCheck
+}
+
+async function guarded(id: DomainCheck['id'], title: string, work: () => Promise<DomainCheck>): Promise<DomainCheck> {
+  try {
+    return await work()
+  } catch (error) {
+    return check(id, title, 'unknown', `Konnte nicht geprüft werden: ${describeError(error)}`)
+  }
+}
+
+function keyBits(value: string): number | null {
+  try {
+    const key = createPublicKey({ key: value, encoding: 'base64', format: 'der', type: 'spki' })
+    return key.asymmetricKeyDetails?.modulusLength ?? null
+  } catch {
+    return null
+  }
+}
+
+const keyOf = (record: string) => (parseTags(record).p ?? '').replace(/\s/g, '')
+const family = (domain: string) => domain.split('.').slice(-2).join('.')
+
+export class DomainChecker {
+  readonly #net: NetworkTools
+
+  constructor(net: NetworkTools) {
+    this.#net = net
+  }
+
+  async run(input: DomainInput): Promise<DomainReport> {
+    const checks = await Promise.all([
+      guarded('mx', 'MX', () => this.#mx(input)),
+      guarded('spf', 'SPF', () => this.#spf(input)),
+      guarded('dkim', 'DKIM', () => this.#dkim(input)),
+      guarded('dmarc', 'DMARC', () => this.#dmarc(input)),
+      ...(input.mailFrom ? [guarded('mail_from', 'SES MAIL FROM', () => this.#mailFrom(input.mailFrom!))] : []),
+      guarded('mta_sts', 'MTA-STS', () => this.#mtaSts(input)),
+      guarded('dane', 'DANE', () => this.#dane(input)),
+      guarded('tls_rpt', 'TLS-Berichte', () => this.#tlsReporting(input)),
+      guarded('autoconfig', 'Autokonfiguration', () => this.#autoconfig(input)),
+      guarded('bimi', 'BIMI', () => this.#bimi(input)),
+    ])
+    return { domain: input.domain, at: Date.now(), checks }
+  }
+
+  async server({ hostname, addresses, fixed, issuer }: ServerInput): Promise<ServerReport> {
+    const [results, address, caa] = await Promise.all([
+      Promise.all(addresses.map((ip) => this.#reverse(hostname, ip))),
+      guarded('address', 'Adresse', () => this.#address(hostname, addresses, fixed)),
+      guarded('caa', 'CAA', () => this.#caa(hostname, issuer)),
+    ])
+    return { hostname, at: Date.now(), addresses: results, checks: [address, caa] }
+  }
+
+  async #reverse(hostname: string, ip: string): Promise<ServerAddress> {
+    try {
+      const names = (await this.#net.lookup('PTR', ip)).map((name) => name.toLowerCase().replace(/\.$/, ''))
+      if (names.length === 0) return { ip, state: 'fail', names, summary: 'Kein Reverse DNS. Viele Anbieter lehnen dich deshalb ab.' }
+      const type = ip.includes(':') ? 'AAAA' : 'A'
+      const forward = await Promise.all(names.map((name) => this.#net.lookup(type, name)))
+      if (!forward.some((entries) => entries.map((value) => canonical(type, value)).includes(canonical(type, ip))))
+        return { ip, state: 'fail', names, summary: `${names[0]} zeigt nicht zurück auf ${ip}` }
+      if (hostname && !names.includes(hostname.toLowerCase()))
+        return { ip, state: 'warn', names, summary: `Reverse DNS nennt ${names[0]} statt ${hostname}` }
+      return { ip, state: 'ok', names, summary: 'Reverse DNS stimmt in beide Richtungen' }
+    } catch (error) {
+      return { ip, state: 'unknown', names: [], summary: `Konnte nicht geprüft werden: ${describeError(error)}` }
+    }
+  }
+
+  async #address(hostname: string, addresses: string[], fixed: boolean): Promise<DomainCheck> {
+    const [four, six] = await Promise.all([this.#net.lookup('A', hostname), this.#net.lookup('AAAA', hostname)])
+    const wanted = {
+      A: addresses.filter((ip) => !ip.includes(':')),
+      AAAA: addresses.filter((ip) => ip.includes(':')).map((ip) => canonical('AAAA', ip)),
+    }
+    const live = { A: four, AAAA: six.map((ip) => canonical('AAAA', ip)) }
+    const records = (['A', 'AAAA'] as const)
+      .filter((type) => live[type].length > 0 || (fixed && wanted[type].length > 0))
+      .map((type) => {
+        const right = !fixed || wanted[type].length === 0 || wanted[type].every((ip) => live[type].includes(ip))
+        if (right) return entry(type, hostname, live[type])
+        return entry(type, hostname, live[type], {
+          state: live[type].length === 0 ? 'missing' : 'wrong',
+          want: wanted[type].join(', '),
+          edits: [replacement(type, hostname, wanted[type])],
+        })
+      })
+    if (records.length === 0) return check('address', 'Adresse', 'fail', `${hostname} hat keine IP-Adresse`)
+    const off = records.filter((record) => record.state !== 'ok')
+    if (off.length > 0)
+      return check('address', 'Adresse', 'fail', `${hostname} zeigt nicht auf deine Versand-IP ${off[0]!.want}`, { records })
+    return check('address', 'Adresse', 'ok', `${hostname} zeigt auf ${[...live.A, ...live.AAAA].join(' und ')}`, { records })
+  }
+
+  async #caa(hostname: string, issuer: string | null): Promise<DomainCheck> {
+    const labels = hostname.split('.')
+    let name = hostname
+    let found: string[] = []
+    for (let index = 0; index <= labels.length - 2 && found.length === 0; index++) {
+      name = labels.slice(index).join('.')
+      found = (await this.#net.lookup('CAA', name)).map((record) => canonical('CAA', `${record.critical} ${record.tag} ${record.value}`))
+    }
+    if (found.length === 0)
+      return check('caa', 'CAA', 'info', 'Keine Einschränkung, jede Zertifizierungsstelle darf Zertifikate ausstellen')
+    const issuers = found.filter((value) => /^\d+ issue "/.test(value))
+    const allowed = issuers.some((value) => /"letsencrypt\.org/.test(value))
+    if (!/let.s encrypt/i.test(issuer ?? '') || issuers.length === 0 || allowed)
+      return check('caa', 'CAA', 'ok', 'Deine Zertifizierungsstelle ist erlaubt', { records: [entry('CAA', name, found)] })
+    return check('caa', 'CAA', 'fail', 'Let’s Encrypt ist nicht erlaubt. Das nächste Zertifikat lässt sich so nicht erneuern.', {
+      records: [
+        entry('CAA', name, found, {
+          state: 'wrong',
+          want: '0 issue "letsencrypt.org"',
+          edits: [{ type: 'CAA', name, remove: [], add: ['0 issue "letsencrypt.org"'] }],
+        }),
+      ],
+    })
+  }
+
+  async #mailServers({ domain, hostname }: DomainInput) {
+    const found = (await this.#net.lookup('MX', domain)).map((record) => ({ ...record, exchange: cleanHost(record.exchange) }))
+    const addresses = await Promise.all(
+      found.map(async ({ exchange }) => [...(await this.#net.lookup('A', exchange)), ...(await this.#net.lookup('AAAA', exchange))]),
+    )
+    const own = hostname !== '' && found.some((record) => record.exchange === hostname.toLowerCase())
+    const dead = found.filter((_, index) => addresses[index]!.length === 0)
+    const alive = found.filter((record) => !dead.includes(record))
+    const broken = hostname !== '' && !own && alive.length < Math.max(found.length, 1)
+    return { found, own, dead, repaired: broken ? [...alive, { priority: 10, exchange: hostname }] : null }
+  }
+
+  async #mx(input: DomainInput): Promise<DomainCheck> {
+    const { domain, hostname } = input
+    const { found, own, dead } = await this.#mailServers(input)
+    const text = (record: { priority: number; exchange: string }) => `${record.priority} ${record.exchange}`
+    const want = hostname ? `10 ${hostname}` : null
+    const live = found.map(text)
+    const line = (state: RecordState, edits?: RecordEdit[]) => [
+      entry('MX', domain, live, { state, want: state === 'ok' ? null : want, ...(edits ? { edits } : {}) }),
+    ]
+    if (found.length === 0)
+      return check('mx', 'MX', 'fail', 'Kein MX-Eintrag, die Domain empfängt keine E-Mails', {
+        records: line('missing'),
+        notes: want ? [] : ['Trage in den Einstellungen den Hostnamen des Mailservers ein, dann schlägt Relais den passenden Eintrag vor.'],
+      })
+    if (dead.length > 0) {
+      const edits: RecordEdit[] = [{ type: 'MX', name: domain, remove: dead.map(text), add: own || !want ? [] : [want] }]
+      return check('mx', 'MX', 'fail', `${dead[0]!.exchange} hat keine IP-Adresse`, {
+        records: own && dead.some((record) => record.exchange === hostname.toLowerCase()) ? line('ok') : line('wrong', edits),
+      })
+    }
+    const names = found.map((record) => record.exchange)
+    if (hostname && !own)
+      return check('mx', 'MX', 'info', `E-Mails gehen an ${names[0]}, nicht direkt an ${hostname}`, { records: line('advice') })
+    return check('mx', 'MX', 'ok', names.length === 1 ? `Zeigt auf ${names[0]}` : `${names.length} Server eingetragen`, {
+      records: line('ok'),
+    })
+  }
+
+  async #curedByMail(input: DomainInput, refused: string[]): Promise<boolean> {
+    const { repaired } = await this.#mailServers(input)
+    if (!repaired) return false
+    const checker = new SpfChecker(this.#net, new Map([[input.domain, repaired]]))
+    const reports = await Promise.all(refused.map((ip) => checker.inspect(input.domain, ip)))
+    return reports.every((report) => report.result === 'pass')
+  }
+
+  async #spf(input: DomainInput): Promise<DomainCheck> {
+    const { domain, hostname, addresses, senders = [] } = input
+    const checker = new SpfChecker(this.#net)
+    const reports = await Promise.all((addresses.length > 0 ? addresses : [null]).map((ip) => checker.inspect(domain, ip)))
+    const report = reports[0]!
+    const line = (state: RecordState, want: string | null = null) => ({
+      records: [
+        entry('TXT', domain, report.records, {
+          state,
+          want,
+          edits: want === null ? [] : [{ type: 'TXT', name: domain, remove: { prefix: 'v=spf1' }, add: [want] }],
+        }),
+      ],
+    })
+    const own = hostname ? [`a:${hostname}`] : []
+    const missing = senders.filter((sender) => !report.includes.includes(sender.include))
+    const includes = missing.map((sender) => `include:${sender.include}`)
+    if (!report.record)
+      return check(
+        'spf',
+        'SPF',
+        'fail',
+        'Kein SPF-Eintrag gefunden',
+        line('missing', ['v=spf1', 'mx', ...own, ...includes, '-all'].join(' ')),
+      )
+    const notes = [`${report.lookups} von höchstens 10 DNS-Abfragen`]
+    if (report.includes.length > 0) notes.push(`Eingebunden: ${report.includes.join(', ')}`)
+    const gone = report.dead.map((target) => `include:${target}`)
+    const refused = addresses.filter((_, index) => reports[index]!.result !== 'pass')
+    const denied = addresses.length > 0 && refused.length > 0
+    const amended = (allow: string[]) => amendSpf(report.records, [...allow, ...includes], gone)
+    if (report.result === 'permerror') {
+      const repairable = report.records.length > 1 || report.dead.length > 0
+      return check('spf', 'SPF', 'fail', report.problems[0] ?? 'Der Eintrag ist ungültig', {
+        ...line('wrong', repairable ? amended([]) : null),
+        notes: [...report.problems.slice(1), ...notes],
+      })
+    }
+    if (denied) {
+      const cured = await this.#curedByMail(input, refused)
+      if (cured && missing.length === 0 && gone.length === 0)
+        return check('spf', 'SPF', 'fail', 'Dein Server darf laut SPF wieder senden, sobald der MX-Eintrag stimmt', {
+          ...line('ok'),
+          notes,
+        })
+      return check('spf', 'SPF', 'fail', `Dein Server darf laut SPF nicht senden: ${refused.join(', ')}`, {
+        ...line('wrong', amended(cured ? [] : own)),
+        notes,
+      })
+    }
+    if (report.all === 'pass')
+      return check('spf', 'SPF', 'fail', 'Der Eintrag erlaubt jedem Server den Versand (+all)', { ...line('wrong', amended([])), notes })
+    if (missing.length > 0)
+      return check('spf', 'SPF', 'warn', `${missing[0]!.title} fehlt im Eintrag, obwohl diese Domain darüber sendet`, {
+        ...line('wrong', amended([])),
+        notes,
+      })
+    if (report.problems.length > 0)
+      return check('spf', 'SPF', 'warn', report.problems[0]!, { ...line('ok'), notes: [...report.problems.slice(1), ...notes] })
+    if (report.all === null || report.all === 'neutral')
+      return check('spf', 'SPF', 'warn', 'Der Eintrag endet ohne klare Regel für fremde Server', { ...line('advice', amended([])), notes })
+    return check('spf', 'SPF', 'ok', addresses.length > 0 ? 'Dein Server ist zum Versand berechtigt' : 'Eintrag ist gültig', {
+      ...line('ok'),
+      notes,
+    })
+  }
+
+  async #dkim({ domain, selectors }: DomainInput): Promise<DomainCheck> {
+    if (selectors.length === 0) return check('dkim', 'DKIM', 'fail', 'Für diese Domain gibt es keinen DKIM-Schlüssel', { setup: 'dkim' })
+    const results = await Promise.all(selectors.map((selector) => this.#dkimKey(domain, selector)))
+    const local = results[selectors.findIndex((selector) => selector.origin === 'mailcow')]
+    const setup = !local ? 'dkim' : local.weak ? 'dkim_replace' : null
+    const worst = results.toSorted((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state))[0]!
+    const good = results.filter((result) => result.state === 'ok').length
+    const summary = worst.state === 'ok' ? (good === 1 ? worst.summary : `${good} Schlüssel sind gültig`) : worst.summary
+    const amazon = results.filter((_, index) => selectors[index]!.origin === 'ses')
+    const amazonGood = amazon.filter((result) => result.state === 'ok').length
+    const notes = results.filter((result) => !amazon.includes(result)).map((result) => `Selektor ${result.selector}: ${result.summary}`)
+    if (amazon.length > 0)
+      notes.push(
+        amazonGood === amazon.length
+          ? `Amazon SES: ${amazon.length === 1 ? 'Schlüssel ist gültig' : `alle ${amazon.length} Schlüssel sind gültig`}`
+          : `Amazon SES: ${amazonGood} von ${amazon.length} Schlüsseln sind gültig`,
+      )
+    return check('dkim', 'DKIM', worst.state, summary, {
+      setup,
+      records: results.map((result) => result.record),
+      notes: results.length > 1 ? notes : [],
+    })
+  }
+
+  async #dkimKey(domain: string, { selector, record: wanted, target }: DkimExpectation) {
+    const name = `${selector}._domainkey.${domain}`
+    const texts = (await this.#net.lookup('TXT', name)).filter((value) => /(^|;)\s*(p|v)=/i.test(value))
+    const alias = target ? ((await this.#net.lookup('CNAME', name))[0] ?? null) : null
+    const type = target ? 'CNAME' : 'TXT'
+    const live = target ? (alias ? [cleanHost(alias)] : texts) : texts
+    const want = target ?? wanted
+    const done = (state: CheckState, summary: string, broken = false, weak = false) => ({
+      selector,
+      state,
+      summary,
+      weak,
+      record: entry(type, name, live, {
+        state: !broken ? 'ok' : live.length === 0 ? 'missing' : 'wrong',
+        want: broken ? want : null,
+        edits: !broken || !want ? [] : this.#dkimEdits(type, name, want, target !== undefined && texts.length > 0 && !alias),
+      }),
+    })
+    if (target && alias && cleanHost(alias) !== target) return done('fail', `Der CNAME zeigt nicht auf ${target}`, true)
+    const record = texts[0]
+    if (!record) {
+      if (target && alias) return done('warn', 'Eintrag stimmt, Amazon SES hat den Schlüssel aber noch nicht veröffentlicht')
+      return done('fail', target ? 'CNAME für den Schlüssel von Amazon SES fehlt' : 'Öffentlicher Schlüssel fehlt im DNS', true)
+    }
+    const key = keyOf(record)
+    if (!key) return done('fail', 'Der Schlüssel im DNS ist widerrufen', true)
+    if (wanted && keyOf(wanted) !== key) return done('fail', 'Der Schlüssel im DNS passt nicht zu dem in Mailcow', true)
+    if ((parseTags(record).k ?? 'rsa').toLowerCase() === 'ed25519') return done('ok', 'Ed25519-Schlüssel ist gültig')
+    const bits = keyBits(key)
+    if (bits === null) return done('fail', 'Der Schlüssel im DNS ist beschädigt', true)
+    if (bits < 1024) return done('fail', `Schlüssel hat nur ${bits} Bit`, false, true)
+    if (bits < 2048) return done('warn', `Schlüssel hat ${bits} Bit, empfohlen sind 2048`, false, true)
+    return done('ok', `Schlüssel mit ${bits} Bit ist gültig`)
+  }
+
+  #dkimEdits(type: string, name: string, want: string, occupied: boolean): RecordEdit[] {
+    const place = replacement(type, name, [want])
+    return occupied ? [replacement('TXT', name, []), place] : [place]
+  }
+
+  async #dmarc({ domain, reportAddress, ownDomains = [] }: DomainInput): Promise<DomainCheck> {
+    const address = reportAddress || `dmarc@${domain}`
+    const suggestion = `v=DMARC1; p=quarantine; rua=mailto:${address}`
+    const hint = reportAddress ? [] : [`${address} gibt es noch nicht. Lege die Adresse als Postfach oder Alias an.`]
+    const labels = domain.split('.')
+    let found: string[] = []
+    let source = domain
+    for (let index = 0; index <= labels.length - 2 && found.length === 0; index++) {
+      source = labels.slice(index).join('.')
+      found = (await this.#net.lookup('TXT', `_dmarc.${source}`)).filter((value) => /^v=DMARC1\b/i.test(value.trim()))
+    }
+    const inherited = source !== domain && found.length > 0
+    const line = (state: RecordState, want: string | null = null) => {
+      const name = `_dmarc.${inherited && want === null ? source : domain}`
+      const edits: RecordEdit[] = want === null ? [] : [{ type: 'TXT', name, remove: { prefix: 'v=DMARC1' }, add: [want] }]
+      return entry('TXT', name, inherited && want !== null ? [] : found, { state, want, edits })
+    }
+    if (found.length === 0)
+      return check('dmarc', 'DMARC', 'fail', 'Kein DMARC-Eintrag. Große Anbieter verlangen ihn.', {
+        notes: hint,
+        records: [line('missing', suggestion)],
+      })
+    const record = found[0]!
+    if (found.length > 1)
+      return check('dmarc', 'DMARC', 'fail', `${found.length} DMARC-Einträge gefunden, erlaubt ist nur einer`, {
+        records: [line('wrong', record)],
+      })
+    const tags = parseTags(record)
+    const policy = ((inherited ? tags.sp : undefined) ?? tags.p ?? '').toLowerCase()
+    const notes: string[] = []
+    if (inherited) notes.push(`Geerbt von ${source}`)
+    if (tags.rua) notes.push(`Berichte gehen an ${tags.rua.replace(/mailto:/gi, '')}`)
+    else notes.push('Ohne rua bekommst du keine Berichte')
+    if (tags.pct && tags.pct !== '100') notes.push(`Gilt nur für ${tags.pct} % der Nachrichten`)
+    if (tags.adkim === 's' || tags.aspf === 's') notes.push('Strenge Ausrichtung ist aktiv')
+    const permits = await this.#reportPermits(source, tags.rua ?? '', ownDomains)
+    if (!POLICIES[policy])
+      return check('dmarc', 'DMARC', 'fail', 'Der Eintrag enthält keine gültige Richtlinie', {
+        notes,
+        records: [line('wrong', suggestion), ...permits],
+      })
+    const summary = `Richtlinie: ${POLICIES[policy]}`
+    if (policy === 'none') {
+      const want = inherited ? suggestion : record.replace(/\bp\s*=\s*none\b/i, 'p=quarantine')
+      return check('dmarc', 'DMARC', 'warn', `${summary}. Gefälschte Absender kommen durch.`, {
+        notes,
+        records: [line('advice', want), ...permits],
+      })
+    }
+    if (!tags.rua)
+      return check('dmarc', 'DMARC', 'warn', `${summary}, aber ohne Berichte`, {
+        notes: [...notes, ...hint],
+        records: [line('advice', `${record.replace(/;?\s*$/, '')}; rua=mailto:${address}`)],
+      })
+    const lacking = permits.filter((permit) => permit.state !== 'ok')
+    if (lacking.length > 0)
+      return check('dmarc', 'DMARC', 'warn', `${summary}, aber der Empfänger der Berichte hat sie noch nicht erlaubt`, {
+        notes,
+        records: [line('ok'), ...permits],
+      })
+    return check('dmarc', 'DMARC', 'ok', summary, { notes, records: [line('ok'), ...permits] })
+  }
+
+  async #reportPermits(domain: string, rua: string, ownDomains: string[]): Promise<RecordCheck[]> {
+    const targets = new Set(
+      rua
+        .split(',')
+        .map((address) =>
+          /@([^!@\s]+)/
+            .exec(address)?.[1]
+            ?.toLowerCase()
+            .replace(/[.>]+$/, ''),
+        )
+        .filter((target): target is string => Boolean(target) && family(target!) !== family(domain)),
+    )
+    const own = [...targets].filter((target) => ownDomains.some((entry) => target === entry || target.endsWith(`.${entry}`)))
+    return Promise.all(
+      own.map(async (target) => {
+        const name = `${domain}._report._dmarc.${target}`
+        const live = (await this.#net.lookup('TXT', name)).filter((value) => /^v=DMARC1\b/i.test(value))
+        return live.length > 0 ? entry('TXT', name, live) : entry('TXT', name, [], { state: 'missing', want: 'v=DMARC1' })
+      }),
+    )
+  }
+
+  async #mailFrom({ domain, region }: { domain: string; region: string }): Promise<DomainCheck> {
+    const [mx, texts] = await Promise.all([this.#net.lookup('MX', domain), this.#net.lookup('TXT', domain)])
+    const servers = mx.map((record) => `${record.priority} ${cleanHost(record.exchange)}`)
+    const spf = texts.filter((value) => /^v=spf1\b/i.test(value))
+    const host = `feedback-smtp.${region}.amazonses.com`
+    const mxRight = mx.length === 1 && cleanHost(mx[0]!.exchange) === host
+    const spfRight = spf.length === 1 && /\binclude:amazonses\.com\b/i.test(spf[0]!)
+    const state = (right: boolean, live: string[]): RecordState => (right ? 'ok' : live.length === 0 ? 'missing' : 'wrong')
+    const want = 'v=spf1 include:amazonses.com ~all'
+    const records = [
+      entry('MX', domain, servers, { state: state(mxRight, servers), want: mxRight ? null : `10 ${host}` }),
+      entry('TXT', domain, spf, {
+        state: state(spfRight, spf),
+        want: spfRight ? null : want,
+        edits: spfRight ? [] : [{ type: 'TXT', name: domain, remove: { prefix: 'v=spf1' }, add: [want] }],
+      }),
+    ]
+    if (mxRight && spfRight) return check('mail_from', 'SES MAIL FROM', 'ok', `Rückläufer über SES laufen auf ${domain}`, { records })
+    return check('mail_from', 'SES MAIL FROM', 'warn', `Einträge für ${domain} fehlen oder stimmen nicht`, {
+      records,
+      notes: ['Solange das so ist, sendet SES mit amazonses.com als technischem Absender'],
+    })
+  }
+
+  async #mtaSts({ domain, hostname }: DomainInput): Promise<DomainCheck> {
+    const name = `_mta-sts.${domain}`
+    const host = `mta-sts.${domain}`
+    const setup = 'mta_sts'
+    const texts = (await this.#net.lookup('TXT', name)).filter((value) => /^v=STSv1\b/i.test(value))
+    if (texts.length === 0)
+      return check('mta_sts', 'MTA-STS', 'info', 'Nicht eingerichtet. Damit erzwingst du verschlüsselten Empfang.', { setup })
+    const target = await this.#pointer(host)
+    const records = [
+      entry('TXT', name, texts),
+      target.live.length > 0
+        ? entry(target.type, host, target.live)
+        : entry('CNAME', host, [], { state: 'missing', want: hostname || null }),
+    ]
+    let policy: string
+    try {
+      policy = await this.#net.fetchText(`https://${host}/.well-known/mta-sts.txt`)
+    } catch (error) {
+      return check('mta_sts', 'MTA-STS', 'fail', `Richtliniendatei ist nicht abrufbar: ${describeError(error)}`, { setup, records })
+    }
+    const lines = policy.split(/\r?\n/).map((line) => line.split(/:\s*/))
+    const mode = lines.find(([key]) => key === 'mode')?.[1]?.trim() ?? ''
+    const hosts = lines.filter(([key]) => key === 'mx').map(([, value]) => (value ?? '').trim().toLowerCase())
+    const covered = hosts.some(
+      (pattern) => pattern === hostname.toLowerCase() || (pattern.startsWith('*.') && hostname.toLowerCase().endsWith(pattern.slice(1))),
+    )
+    const notes = [`Erlaubte Server: ${hosts.join(', ') || 'keine'}`]
+    if (hostname && hosts.length > 0 && !covered)
+      return check('mta_sts', 'MTA-STS', 'fail', `${hostname} fehlt in der Richtlinie`, { setup, records, notes })
+    if (mode === 'enforce') return check('mta_sts', 'MTA-STS', 'ok', 'Verschlüsselter Empfang ist Pflicht', { records, notes })
+    if (mode === 'testing')
+      return check('mta_sts', 'MTA-STS', 'info', 'Läuft im Testmodus, Verstöße werden nur gemeldet', { setup, records, notes })
+    return check('mta_sts', 'MTA-STS', 'info', 'Richtlinie ist abgeschaltet', { setup, records, notes })
+  }
+
+  async #dane({ domain, hostname, fingerprints }: DomainInput): Promise<DomainCheck> {
+    const mx = (await this.#net.lookup('MX', domain))[0]
+    if (!mx) return check('dane', 'DANE', 'info', 'Ohne MX-Eintrag nicht prüfbar')
+    const host = cleanHost(mx.exchange)
+    const name = `_25._tcp.${host}`
+    const found = await this.#net.lookup('TLSA', name)
+    if (found.length === 0) return check('dane', 'DANE', 'info', 'Nicht eingerichtet. Setzt DNSSEC für die Domain des Mailservers voraus.')
+    const live = found.map((record) => `${record.usage} ${record.selector} ${record.match} ${record.data}`)
+    if (!fingerprints || host !== hostname)
+      return check('dane', 'DANE', 'info', 'Eintrag vorhanden, Zertifikat noch nicht verglichen', { records: [entry('TLSA', name, live)] })
+    const matches = found.some(
+      (record) => record.match === 1 && record.data === (record.selector === 1 ? fingerprints.spki : fingerprints.certificate),
+    )
+    const usable = found.some((record) => record.match === 1 && record.usage === 3)
+    if (matches) return check('dane', 'DANE', 'ok', 'Eintrag passt zum Zertifikat', { records: [entry('TLSA', name, live)] })
+    if (!usable)
+      return check('dane', 'DANE', 'info', 'Eintrag vorhanden, Verfahren wird hier nicht verglichen', {
+        records: [entry('TLSA', name, live)],
+      })
+    return check('dane', 'DANE', 'fail', 'Der Eintrag passt nicht zum Zertifikat. Manche Server stellen dir deshalb nichts mehr zu.', {
+      records: [entry('TLSA', name, live, { state: 'wrong', want: `3 1 1 ${fingerprints.spki}` })],
+    })
+  }
+
+  async #tlsReporting({ domain, reportAddress }: DomainInput): Promise<DomainCheck> {
+    const name = `_smtp._tls.${domain}`
+    const texts = (await this.#net.lookup('TXT', name)).filter((value) => /^v=TLSRPTv1\b/i.test(value))
+    const address = reportAddress || `tlsrpt@${domain}`
+    if (texts.length === 0)
+      return check('tls_rpt', 'TLS-Berichte', 'info', 'Nicht eingerichtet. Andere Server könnten dir Verschlüsselungsprobleme melden.', {
+        notes: reportAddress ? [] : [`${address} gibt es noch nicht. Lege die Adresse als Postfach oder Alias an.`],
+        records: [entry('TXT', name, [], { state: 'advice', want: `v=TLSRPTv1; rua=mailto:${address}` })],
+      })
+    return check('tls_rpt', 'TLS-Berichte', 'ok', `Berichte gehen an ${(parseTags(texts[0]!).rua ?? '').replace(/mailto:/gi, '')}`, {
+      records: [entry('TXT', name, texts)],
+    })
+  }
+
+  async #pointer(name: string): Promise<{ type: string; live: string[] }> {
+    const alias = await this.#net.lookup('CNAME', name)
+    if (alias.length > 0) return { type: 'CNAME', live: alias.map(cleanHost) }
+    const [four, six] = await Promise.all([this.#net.lookup('A', name), this.#net.lookup('AAAA', name)])
+    if (four.length > 0) return { type: 'A', live: four }
+    return { type: 'AAAA', live: six.map((ip) => canonical('AAAA', ip)) }
+  }
+
+  async #autoconfig({ domain, hostname, addresses }: DomainInput): Promise<DomainCheck> {
+    const own = new Set(addresses.map((ip) => canonical(ip.includes(':') ? 'AAAA' : 'A', ip)))
+    const inspect = async (label: string) => {
+      const name = `${label}.${domain}`
+      const { type, live } = await this.#pointer(name)
+      if (live.length === 0) return { label, off: false, record: entry('CNAME', name, [], { state: 'advice', want: hostname || null }) }
+      const right = !hostname || live.includes(hostname) || live.some((value) => own.has(value)) || (type !== 'CNAME' && own.size === 0)
+      if (right) return { label, off: false, record: entry(type, name, live) }
+      const edits: RecordEdit[] = [
+        ...(type === 'CNAME' ? [] : ['A', 'AAAA'].map((kind) => replacement(kind, name, []))),
+        replacement('CNAME', name, [hostname]),
+      ]
+      return { label, off: true, record: entry(type, name, live, { state: 'wrong', want: hostname, edits }) }
+    }
+    const service = `_autodiscover._tcp.${domain}`
+    const [results, found] = await Promise.all([Promise.all(['autodiscover', 'autoconfig'].map(inspect)), this.#net.lookup('SRV', service)])
+    const srv = found.map((record) => `${record.priority} ${record.weight} ${record.port} ${cleanHost(record.name)}`)
+    const records = [
+      ...results.map((result) => result.record),
+      srv.length > 0
+        ? entry('SRV', service, srv)
+        : entry('SRV', service, [], { state: 'advice', want: hostname ? `0 1 443 ${hostname}` : null }),
+    ]
+    const off = results.filter((result) => result.off)
+    if (off.length > 0)
+      return check('autoconfig', 'Autokonfiguration', 'warn', `${off[0]!.record.name} zeigt nicht auf deinen Server`, {
+        records,
+        notes: ['Mailprogramme bekommen dadurch falsche Einstellungen'],
+      })
+    const missing = results.filter((result) => result.record.live.length === 0).map((result) => result.label)
+    if (missing.length === 0)
+      return check('autoconfig', 'Autokonfiguration', 'ok', 'Mailprogramme richten sich von selbst ein', { records })
+    return check('autoconfig', 'Autokonfiguration', 'info', `Eintrag für ${missing.join(' und ')} fehlt`, {
+      records,
+      notes: ['Betrifft nur die Einrichtung von Outlook und Thunderbird'],
+    })
+  }
+
+  async #bimi({ domain }: DomainInput): Promise<DomainCheck> {
+    const name = `default._bimi.${domain}`
+    const texts = (await this.#net.lookup('TXT', name)).filter((value) => /^v=BIMI1\b/i.test(value))
+    if (texts.length === 0) return check('bimi', 'BIMI', 'info', 'Nicht eingerichtet. Damit zeigen manche Postfächer dein Logo.')
+    return check('bimi', 'BIMI', 'ok', parseTags(texts[0]!).a ? 'Logo mit Zertifikat hinterlegt' : 'Logo hinterlegt, ohne Zertifikat', {
+      records: [entry('TXT', name, texts)],
+    })
+  }
+}

@@ -1,0 +1,918 @@
+import type { FailureKind } from '../../shared/failures.ts'
+import { routeTitle } from '../../shared/routes.ts'
+import { ACTION_ORDER, type Direction, type ScanAction, type Status } from '../../shared/status.ts'
+import type {
+  CategoryStat,
+  DeliveryItem,
+  DmarcReportItem,
+  DmarcSource,
+  DmarcSummary,
+  DomainChange,
+  DomainReport,
+  IncidentItem,
+  Lead,
+  ListingHistory,
+  LogLine,
+  Mailbox,
+  MailDomain,
+  MailRoute,
+  MessageDetail,
+  OverviewData,
+  Page,
+  Point,
+  ProbeResult,
+  QuarantineItem,
+  QueueItem,
+  Range,
+  RoundtripRun,
+  ScanDetail,
+  ScanItem,
+  SesIdentity,
+  TlsReportItem,
+} from '../../shared/types.ts'
+import type {
+  BounceSummary,
+  DmarcOverview,
+  DomainOverview,
+  LoginFailures,
+  MailboxOverview,
+  ProviderDetail,
+  QuarantineOverview,
+  RouteOverview,
+  RouteStats,
+  RspamdOverview,
+  SesOverview,
+  ServiceOverview,
+} from '../../shared/views.ts'
+import { toIncident } from '../alerts/engine.ts'
+import type { Context } from '../context.ts'
+import type { Db, Params } from '../db/index.ts'
+import type { DeliveryRow, MessageRow } from '../ingest/ledger.ts'
+import type { SymbolEntry } from '../ingest/rspamd.ts'
+import { mailAddresses, mailHostname } from '../sources/jobs-checks.ts'
+import { ownDomains } from '../sources/jobs-mailcow.ts'
+import type { SymbolInfo } from '../sources/rspamd.ts'
+import {
+  boundsOf,
+  failureCategories,
+  fillSeries,
+  flow,
+  providerStats,
+  rejectReasons,
+  totals,
+  trafficSeries,
+  type Bounds,
+} from '../stats.ts'
+
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+const COUNT_LIMIT = 10_000
+
+export interface DeliveryFilter {
+  range: Range
+  q?: string
+  status?: string[]
+  direction?: string[]
+  provider?: string
+  category?: string
+  kind?: string
+  via?: string
+  open?: boolean
+  complaint?: boolean
+  cursor?: string
+  limit?: number
+}
+
+type JoinedRow = DeliveryRow & Pick<MessageRow, 'sender' | 'user' | 'subject' | 'size' | 'score' | 'action'>
+
+const like = (value: string) => `%${value.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
+
+function toDelivery(row: JoinedRow): DeliveryItem {
+  return {
+    id: row.id,
+    message: row.message,
+    source: row.source,
+    direction: row.direction,
+    status: row.status,
+    at: row.last_at,
+    firstAt: row.first_at,
+    sender: row.sender,
+    user: row.user,
+    rcpt: row.rcpt,
+    origTo: row.orig_to,
+    subject: row.subject,
+    provider: row.provider,
+    category: row.category,
+    kind: row.kind as FailureKind | null,
+    code: row.code,
+    dsn: row.dsn,
+    response: row.response,
+    attempts: row.attempts,
+    delay: row.delay,
+    score: row.score,
+    action: row.action as ScanAction | null,
+    size: row.size,
+    viaSes: row.ses_id !== null,
+    complaintAt: row.complaint_at,
+    openedAt: row.opened_at,
+    ackAt: row.ack_at,
+    ackBy: row.ack_by,
+  }
+}
+
+function whereDeliveries(filter: DeliveryFilter, bounds: Bounds): { sql: string; params: Record<string, string | number> } {
+  const parts = ['d.last_at >= :from']
+  const params: Record<string, string | number> = { from: bounds.from }
+  const inList = (column: string, values: string[], prefix: string) => {
+    values.forEach((value, index) => (params[`${prefix}${index}`] = value))
+    parts.push(`${column} IN (${values.map((_, index) => `:${prefix}${index}`).join(', ')})`)
+  }
+  if (filter.status?.length) inList('d.status', filter.status, 'status')
+  if (filter.direction?.length) inList('d.direction', filter.direction, 'direction')
+  else parts.push("d.direction <> 'system'")
+  if (filter.provider) {
+    parts.push('d.provider = :provider')
+    params.provider = filter.provider
+  }
+  if (filter.category) {
+    parts.push('d.category = :category')
+    params.category = filter.category
+  }
+  if (filter.kind) {
+    parts.push('d.kind = :kind')
+    params.kind = filter.kind
+  }
+  if (filter.via === 'ses') parts.push('d.ses_id IS NOT NULL')
+  if (filter.via === 'mailcow') parts.push('d.ses_id IS NULL')
+  if (filter.open) parts.push('d.ack_at IS NULL')
+  if (filter.complaint) parts.push('d.complaint_at IS NOT NULL')
+  const q = filter.q?.trim()
+  if (q) {
+    parts.push(
+      `(d.rcpt LIKE :like ESCAPE '\\' OR d.orig_to LIKE :like ESCAPE '\\' OR m.sender LIKE :like ESCAPE '\\' OR m.user LIKE :like ESCAPE '\\' OR m.subject LIKE :like ESCAPE '\\'
+        OR m.message_id LIKE :like ESCAPE '\\' OR m.qid = :exact OR m.client_ip = :exact OR d.relay_ip = :exact OR d.relay_host LIKE :like ESCAPE '\\' OR d.response LIKE :like ESCAPE '\\')`,
+    )
+    params.like = like(q)
+    params.exact = q
+  }
+  return { sql: parts.join(' AND '), params }
+}
+
+export function listDeliveries(db: Db, filter: DeliveryFilter): Page<DeliveryItem> {
+  const bounds = boundsOf(filter.range)
+  const { sql, params } = whereDeliveries(filter, bounds)
+  const limit = Math.min(filter.limit ?? 100, 1000)
+  const [at, id] = (filter.cursor ?? '').split('-').map(Number)
+  const paged = filter.cursor && Number.isFinite(at) && Number.isFinite(id)
+  const rows = db.all<JoinedRow>(
+    `SELECT d.*, m.sender, m.user, m.subject, m.size, m.score, m.action FROM deliveries d JOIN messages m ON m.id = d.message
+     WHERE ${sql}${paged ? ' AND (d.last_at < :at OR (d.last_at = :at AND d.id < :id))' : ''} ORDER BY d.last_at DESC, d.id DESC LIMIT :limit`,
+    { ...params, limit: limit + 1, ...(paged ? { at: at!, id: id! } : {}) },
+  )
+  const items = rows.slice(0, limit).map(toDelivery)
+  const last = items.at(-1)
+  const total = paged
+    ? null
+    : (db.value<number>(
+        `SELECT count(*) FROM (SELECT 1 FROM deliveries d JOIN messages m ON m.id = d.message WHERE ${sql} LIMIT ${COUNT_LIMIT})`,
+        params,
+      ) ?? 0)
+  return { items, next: rows.length > limit && last ? `${last.at}-${last.id}` : null, total }
+}
+
+export function deliveryById(db: Db, id: number): DeliveryItem | null {
+  const row = db.get<JoinedRow>(
+    'SELECT d.*, m.sender, m.user, m.subject, m.size, m.score, m.action FROM deliveries d JOIN messages m ON m.id = d.message WHERE d.id = ?',
+    [id],
+  )
+  return row ? toDelivery(row) : null
+}
+
+function describeSymbols(ctx: Context): Map<string, string | null> {
+  return new Map((ctx.snapshots.data<SymbolInfo[]>('rspamd.symbols') ?? []).map((symbol) => [symbol.name, symbol.description]))
+}
+
+interface ScanRow {
+  id: number
+  message: number | null
+  message_id: string | null
+  at: number
+  action: ScanAction
+  score: number
+  required: number | null
+  sender: string | null
+  rcpt: string | null
+  ip: string | null
+  user: string | null
+  subject: string | null
+  size: number | null
+  duration: number | null
+  symbols: string
+}
+
+const toScan = (row: ScanRow): ScanItem => ({
+  id: row.id,
+  message: row.message,
+  at: row.at,
+  action: row.action,
+  score: row.score,
+  required: row.required,
+  sender: row.sender,
+  rcpt: row.rcpt,
+  ip: row.ip,
+  user: row.user,
+  subject: row.subject,
+  size: row.size,
+  duration: row.duration,
+})
+
+export function scanDetail(ctx: Context, id: number): ScanDetail | null {
+  const row = ctx.db.get<ScanRow>('SELECT * FROM scans WHERE id = ?', [id])
+  if (!row) return null
+  const descriptions = describeSymbols(ctx)
+  return {
+    ...toScan(row),
+    messageId: row.message_id,
+    symbols: (JSON.parse(row.symbols) as SymbolEntry[]).map(([name, score, options]) => ({
+      name,
+      score,
+      options: options ?? [],
+      description: descriptions.get(name) ?? null,
+    })),
+  }
+}
+
+export function messageDetail(ctx: Context, id: number): MessageDetail | null {
+  const { db } = ctx
+  const row = db.get<MessageRow>('SELECT * FROM messages WHERE id = ?', [id])
+  if (!row) return null
+  const deliveries = db.all<DeliveryRow>('SELECT * FROM deliveries WHERE message = ? ORDER BY id', [id])
+  const events = db.all<{ id: number; delivery: number | null; at: number; type: string; text: string | null; data: string | null }>(
+    'SELECT id, delivery, at, type, text, data FROM events WHERE message = ? ORDER BY at, id LIMIT 500',
+    [id],
+  )
+  const logs = row.qid
+    ? db.all<{ at: number; program: string; message: string }>(
+        'SELECT at, program, message FROM logs WHERE qid = ? AND at BETWEEN ? AND ? ORDER BY id LIMIT 500',
+        [row.qid, row.first_at - 5000, (row.closed_at ?? row.last_at) + 60_000],
+      )
+    : []
+  return {
+    id: row.id,
+    source: row.source,
+    direction: row.direction,
+    status: row.status,
+    qid: row.qid,
+    sesId: row.ses_id,
+    messageId: row.message_id,
+    sender: row.sender,
+    fromHeader: row.from_header,
+    subject: row.subject,
+    size: row.size,
+    service: row.service,
+    clientHost: row.client_host,
+    clientIp: row.client_ip,
+    helo: row.helo,
+    user: row.user,
+    tls: row.tls,
+    firstAt: row.first_at,
+    lastAt: row.last_at,
+    closedAt: row.closed_at,
+    parent: row.parent,
+    notices: db.all<{ id: number; at: number }>('SELECT id, first_at AS at FROM messages WHERE parent = ? ORDER BY first_at', [id]),
+    deliveries: deliveries.map((delivery) => ({
+      ...toDelivery({
+        ...delivery,
+        sender: row.sender,
+        user: row.user,
+        subject: row.subject,
+        size: row.size,
+        score: row.score,
+        action: row.action,
+      }),
+      relay: { host: delivery.relay_host, ip: delivery.relay_ip, port: delivery.relay_port },
+      tls: delivery.tls_protocol
+        ? { protocol: delivery.tls_protocol, cipher: delivery.tls_cipher ?? '', trust: delivery.tls_trust ?? '' }
+        : null,
+      delays: delivery.delay_a === null ? null : [delivery.delay_a, delivery.delay_b ?? 0, delivery.delay_c ?? 0, delivery.delay_d ?? 0],
+    })),
+    events: events.map((event) => ({ ...event, data: event.data ? (JSON.parse(event.data) as Record<string, unknown>) : null })),
+    scan: row.scan ? scanDetail(ctx, row.scan) : null,
+    logs,
+  }
+}
+
+export function openIncidents(db: Db): IncidentItem[] {
+  return db
+    .all<Parameters<typeof toIncident>[0]>(
+      `SELECT * FROM incidents WHERE resolved_at IS NULL
+       ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END, opened_at DESC`,
+    )
+    .map(toIncident)
+}
+
+export function countOpenBounces(db: Db, since: number): number {
+  return (
+    db.value<number>(
+      "SELECT count(*) FROM deliveries WHERE status IN ('bounced', 'expired') AND ack_at IS NULL AND direction IN ('out', 'forward') AND last_at >= ?",
+      [since],
+    ) ?? 0
+  )
+}
+
+function leadOf(ctx: Context, incidents: IncidentItem[], openBounces: number, lastMessageAt: number | null): Lead {
+  const status = ctx.scheduler.status().filter((source) => source.enabled)
+  const configured = ctx.clients()
+  if (!configured.mailcow.configured && !configured.ses.configured) {
+    return {
+      tone: 'wait',
+      headline: 'Noch keine Daten.',
+      detail: 'Verbinde deinen Mailserver, dann geht es los.',
+    }
+  }
+  const critical = incidents.filter((incident) => incident.severity === 'critical' && incident.ackAt === null)
+  const warnings = incidents.filter((incident) => incident.severity === 'warning' && incident.ackAt === null)
+  const down = status.filter((source) => !source.ok && source.group !== 'system')
+  const names = [
+    configured.mailcow.configured ? 'Mailcow' : null,
+    configured.rspamd.configured ? 'Rspamd' : null,
+    configured.ses.configured ? 'Amazon SES' : null,
+  ].filter((name) => name !== null)
+  const joined = names.length > 1 ? `${names.slice(0, -1).join(', ')} und ${names.at(-1)}` : names[0]!
+  const health =
+    down.length === 0
+      ? `${joined} ${names.length === 1 ? 'antwortet' : 'antworten'}.`
+      : `${down.length === 1 ? 'Eine Datenquelle antwortet' : `${down.length} Datenquellen antworten`} nicht.`
+  const detail = lastMessageAt ? health : `${health} Bisher kam noch keine Nachricht vorbei.`
+  if (critical.length > 0)
+    return {
+      tone: 'fail',
+      headline: critical.length === 1 ? `${critical[0]!.title}.` : `${critical.length} Probleme brauchen dich.`,
+      detail,
+    }
+  if (warnings.length > 0)
+    return {
+      tone: 'wait',
+      headline: warnings.length === 1 ? `${warnings[0]!.title}.` : `Zustellung läuft, ${warnings.length} Hinweise sind offen.`,
+      detail,
+    }
+  if (openBounces > 0)
+    return {
+      tone: 'wait',
+      headline:
+        openBounces === 1
+          ? 'Zustellung läuft, ein Bounce ist neu.'
+          : `Zustellung läuft, ${openBounces.toLocaleString('de-DE')} Bounces sind neu.`,
+      detail,
+    }
+  return { tone: 'ok', headline: 'Alles wird zugestellt.', detail }
+}
+
+export function overview(ctx: Context, range: Range): OverviewData {
+  const { db } = ctx
+  const bounds = boundsOf(range)
+  const length = bounds.to - bounds.from
+  const incidents = openIncidents(db)
+  const openBounces = countOpenBounces(db, Date.now() - 30 * DAY)
+  const lastMessageAt = db.value<number | null>("SELECT max(last_at) FROM deliveries WHERE direction <> 'system'") ?? null
+  const queue = ctx.snapshots.data<QueueItem[]>('queue')
+  const clients = ctx.clients()
+  return {
+    range: bounds,
+    lead: leadOf(ctx, incidents, openBounces, lastMessageAt),
+    totals: totals(db, bounds.from, bounds.to),
+    previous: totals(db, bounds.from - length, bounds.from),
+    series: trafficSeries(db, bounds),
+    flow: flow(db, bounds.from, bounds.to),
+    providers: providerStats(db, bounds.from, bounds.to),
+    failures: failureCategories(db, bounds.from, bounds.to),
+    rejects: rejectReasons(db, bounds.from, bounds.to),
+    openBounces,
+    queue: queue ? { total: queue.length, oldest: queue[0]?.at ?? null } : null,
+    lastMessageAt,
+    incidents,
+    sources: { mailcow: clients.mailcow.configured, rspamd: clients.rspamd.configured, ses: clients.ses.configured },
+  }
+}
+
+export function bounceSummary(db: Db, range: Range): BounceSummary {
+  const bounds = boundsOf(range)
+  const rows = db.all<{ ts: number; name: string; value: number }>(
+    `SELECT last_at AS ts, coalesce(kind, 'soft') AS name, count(*) AS value FROM deliveries
+     WHERE last_at >= ? AND status IN ('bounced', 'expired') AND direction IN ('out', 'forward') GROUP BY 1, 2`,
+    [bounds.from],
+  )
+  const group = (column: string, limit: number) =>
+    db.all<{ key: string; count: number; open: number }>(
+      `SELECT ${column} AS key, count(*) AS count, sum(ack_at IS NULL) AS open FROM deliveries
+       WHERE last_at >= ? AND status IN ('bounced', 'expired') AND direction IN ('out', 'forward') GROUP BY 1 ORDER BY count DESC LIMIT ?`,
+      [bounds.from, limit],
+    )
+  const sums = totals(db, bounds.from, bounds.to)
+  const before = totals(db, bounds.from - (bounds.to - bounds.from), bounds.from)
+  const complaints = db.value<number>('SELECT count(*) FROM deliveries WHERE complaint_at >= ?', [bounds.from]) ?? 0
+  return {
+    range: bounds,
+    totals: sums,
+    previous: before,
+    complaints,
+    series: fillSeries(bounds, ['hard', 'block', 'soft'], rows),
+    categories: group('category', 20),
+    providers: group('provider', 12),
+    recipients: group('rcpt', 10).filter((row) => row.count > 1),
+    senders: db.all<{ key: string; count: number; open: number }>(
+      `SELECT coalesce(m.user, m.sender, '') AS key, count(*) AS count, sum(d.ack_at IS NULL) AS open FROM deliveries d JOIN messages m ON m.id = d.message
+       WHERE d.last_at >= ? AND d.status IN ('bounced', 'expired') AND d.direction IN ('out', 'forward') GROUP BY 1 ORDER BY count DESC LIMIT 10`,
+      [bounds.from],
+    ),
+  }
+}
+
+function quantile(sorted: number[], share: number): number | null {
+  if (sorted.length === 0) return null
+  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))]!
+}
+
+export function providerDetail(db: Db, range: Range): ProviderDetail {
+  const bounds = boundsOf(range)
+  const stats = providerStats(db, bounds.from, bounds.to)
+  const delays = new Map<string, number[]>()
+  for (const row of db.all<{ provider: string; delay: number }>(
+    "SELECT provider, delay FROM deliveries WHERE last_at >= ? AND status = 'delivered' AND direction IN ('out', 'forward') AND delay IS NOT NULL ORDER BY delay LIMIT 100000",
+    [bounds.from],
+  )) {
+    const list = delays.get(row.provider)
+    if (list) list.push(row.delay)
+    else delays.set(row.provider, [row.delay])
+  }
+  const secure = new Map(
+    db
+      .all<{ provider: string; share: number }>(
+        `SELECT provider, avg(tls_protocol IS NOT NULL) AS share FROM deliveries
+         WHERE last_at >= ? AND status = 'delivered' AND direction IN ('out', 'forward') AND source = 'mailcow' AND ses_id IS NULL GROUP BY provider`,
+        [bounds.from],
+      )
+      .map((row) => [row.provider, row.share]),
+  )
+  const causes = db.all<{ provider: string; category: string; count: number }>(
+    `SELECT provider, category, sum(n) AS count FROM stats
+     WHERE ts >= ? AND ts < ? AND direction IN ('out', 'forward') AND status IN ('bounced', 'expired', 'deferred') AND category <> '' GROUP BY 1, 2 HAVING count > 0 ORDER BY count DESC`,
+    [bounds.from, bounds.to],
+  )
+  const rows = db.all<{ ts: number; provider: string; delivered: number; bounced: number }>(
+    `SELECT ts, provider, sum(CASE WHEN status IN ('delivered', 'relayed') THEN n ELSE 0 END) AS delivered, sum(CASE WHEN status IN ('bounced', 'expired') THEN n ELSE 0 END) AS bounced
+     FROM stats WHERE ts >= ? AND ts < ? AND direction IN ('out', 'forward') GROUP BY 1, 2`,
+    [bounds.from, bounds.to],
+  )
+  const hours = db.all<{ day: number; hour: number; total: number; bounced: number }>(
+    `SELECT CAST(strftime('%w', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS day, CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS hour,
+      sum(n) AS total, sum(CASE WHEN status IN ('bounced', 'expired') THEN n ELSE 0 END) AS bounced
+     FROM stats WHERE ts >= ? AND ts < ? AND direction IN ('out', 'forward') AND status NOT IN ('rejected', 'postponed') GROUP BY 1, 2`,
+    [Math.min(bounds.from, bounds.to - 7 * DAY), bounds.to],
+  )
+  return {
+    range: bounds,
+    hours,
+    providers: stats.map((stat) => {
+      const own = rows.filter((row) => row.provider === stat.provider)
+      const series = fillSeries(
+        bounds,
+        ['delivered', 'bounced'],
+        own.flatMap((row) => [
+          { ts: row.ts, name: 'delivered', value: row.delivered },
+          { ts: row.ts, name: 'bounced', value: row.bounced },
+        ]),
+      )
+      return {
+        ...stat,
+        median: quantile(delays.get(stat.provider) ?? [], 0.5),
+        slow: quantile(delays.get(stat.provider) ?? [], 0.95),
+        tls: secure.get(stat.provider) ?? null,
+        causes: causes
+          .filter((cause) => cause.provider === stat.provider)
+          .map(({ category, count }): CategoryStat => ({ category, count })),
+        series,
+      }
+    }),
+  }
+}
+
+export function rspamdOverview(ctx: Context, range: Range): RspamdOverview {
+  const { db, snapshots, gauges } = ctx
+  const bounds = boundsOf(range)
+  const rows = db.all<{ ts: number; name: string; value: number }>(
+    'SELECT ts, action AS name, sum(n) AS value FROM scan_stats WHERE ts >= ? AND ts < ? GROUP BY 1, 2',
+    [bounds.from, bounds.to],
+  )
+  const actions = db.all<{ action: string; count: number; outbound: number; score: number; duration: number }>(
+    `SELECT action, sum(n) AS count, sum(CASE WHEN outbound = 1 THEN n ELSE 0 END) AS outbound, sum(score_sum) AS score, sum(duration_sum) AS duration
+     FROM scan_stats WHERE ts >= ? AND ts < ? GROUP BY action`,
+    [bounds.from, bounds.to],
+  )
+  const symbols = db.all<{ symbol: string; count: number; score: number; spam: number }>(
+    `SELECT symbol, sum(n) AS count, sum(score_sum) AS score, sum(spam) AS spam FROM symbol_stats WHERE ts >= ? AND ts < ?
+     GROUP BY symbol ORDER BY abs(sum(score_sum)) DESC LIMIT 400`,
+    [Math.floor(bounds.from / HOUR) * HOUR, bounds.to],
+  )
+  const info = new Map((snapshots.data<SymbolInfo[]>('rspamd.symbols') ?? []).map((symbol) => [symbol.name, symbol]))
+  return {
+    range: bounds,
+    stat: snapshots.get('rspamd.stat'),
+    series: fillSeries(bounds, ACTION_ORDER, rows),
+    actions,
+    scores: db.all<{ bucket: number; count: number }>(
+      'SELECT CAST(max(-15, min(30, floor(score))) AS INTEGER) AS bucket, count(*) AS count FROM scans WHERE at >= ? AND user IS NULL GROUP BY 1 ORDER BY 1',
+      [bounds.from],
+    ),
+    symbols: symbols.map((row) => ({
+      ...row,
+      group: info.get(row.symbol)?.group ?? null,
+      weight: info.get(row.symbol)?.weight ?? null,
+      description: info.get(row.symbol)?.description ?? null,
+    })),
+    senders: db.all<{ key: string; count: number; score: number }>(
+      `SELECT lower(substr(sender, instr(sender, '@') + 1)) AS key, count(*) AS count, avg(score) AS score FROM scans
+       WHERE at >= ? AND user IS NULL AND action IN ('reject', 'add header', 'rewrite subject') AND sender LIKE '%@%' GROUP BY 1 ORDER BY count DESC LIMIT 10`,
+      [bounds.from],
+    ),
+    networks: db.all<{ key: string; count: number; score: number }>(
+      `SELECT ip AS key, count(*) AS count, avg(score) AS score FROM scans
+       WHERE at >= ? AND user IS NULL AND ip IS NOT NULL AND action IN ('reject', 'add header', 'rewrite subject') GROUP BY 1 ORDER BY count DESC LIMIT 10`,
+      [bounds.from],
+    ),
+    scanTime: gauges.series('rspamd.scan_time', '', bounds.from, bounds.to, bounds.step),
+    errors: snapshots.get('rspamd.errors'),
+    direct: ctx.clients().rspamd.direct,
+  }
+}
+
+export function listScans(
+  db: Db,
+  filter: { range: Range; q?: string; action?: string; outbound?: boolean; symbol?: string; cursor?: string; limit?: number },
+): Page<ScanItem> {
+  const bounds = boundsOf(filter.range)
+  const parts = ['at >= :from']
+  const params: Record<string, string | number> = { from: bounds.from }
+  if (filter.action) {
+    parts.push('action = :action')
+    params.action = filter.action
+  }
+  if (filter.outbound !== undefined) parts.push(filter.outbound ? 'user IS NOT NULL' : 'user IS NULL')
+  if (filter.symbol) {
+    parts.push("symbols LIKE :symbol ESCAPE '\\'")
+    params.symbol = `%["${filter.symbol.replace(/[\\%_]/g, (char) => `\\${char}`)}",%`
+  }
+  if (filter.q?.trim()) {
+    parts.push(
+      "(sender LIKE :like ESCAPE '\\' OR rcpt LIKE :like ESCAPE '\\' OR subject LIKE :like ESCAPE '\\' OR user LIKE :like ESCAPE '\\' OR ip = :exact OR message_id LIKE :like ESCAPE '\\')",
+    )
+    params.like = like(filter.q.trim())
+    params.exact = filter.q.trim()
+  }
+  const where = parts.join(' AND ')
+  const limit = Math.min(filter.limit ?? 100, 500)
+  const [at, id] = (filter.cursor ?? '').split('-').map(Number)
+  const paged = filter.cursor && Number.isFinite(at) && Number.isFinite(id)
+  const rows = db.all<ScanRow>(
+    `SELECT * FROM scans WHERE ${where}${paged ? ' AND (at < :at OR (at = :at AND id < :id))' : ''} ORDER BY at DESC, id DESC LIMIT :limit`,
+    { ...params, limit: limit + 1, ...(paged ? { at: at!, id: id! } : {}) },
+  )
+  const items = rows.slice(0, limit).map(toScan)
+  const last = items.at(-1)
+  const total = paged
+    ? null
+    : (db.value<number>(`SELECT count(*) FROM (SELECT 1 FROM scans WHERE ${where} LIMIT ${COUNT_LIMIT})`, params) ?? 0)
+  return { items, next: rows.length > limit && last ? `${last.at}-${last.id}` : null, total }
+}
+
+export function sesOverview(ctx: Context, range: Range, admin: boolean): SesOverview {
+  const { db, snapshots, gauges, settings } = ctx
+  const bounds = boundsOf(range)
+  const rows = db.all<{ ts: number; name: string; value: number }>(
+    `SELECT ts, CASE WHEN status IN ('bounced', 'expired', 'rejected') THEN 'bounced' WHEN status = 'deferred' THEN 'deferred' WHEN status = 'delivered' THEN 'delivered' ELSE 'relayed' END AS name, sum(n) AS value
+     FROM stats WHERE ts >= ? AND ts < ? AND source = 'ses' AND direction = 'out' GROUP BY 1, 2`,
+    [bounds.from, bounds.to],
+  )
+  const engagement = db.get<{ delivered: number; opened: number; clicked: number; complained: number }>(
+    `SELECT count(*) AS delivered, sum(opened_at IS NOT NULL) AS opened, sum(clicked_at IS NOT NULL) AS clicked, sum(complaint_at IS NOT NULL) AS complained
+     FROM deliveries WHERE last_at >= ? AND ses_id IS NOT NULL AND status = 'delivered'`,
+    [bounds.from],
+  )!
+  const { enabled, events, topics, hookPath, region } = settings.get('ses')
+  return {
+    range: bounds,
+    account: snapshots.get('ses.account'),
+    statistics: snapshots.get('ses.statistics'),
+    identities: snapshots.get('ses.identities'),
+    sets: snapshots.get('ses.sets'),
+    suppressed: snapshots.get('ses.suppressed'),
+    series: fillSeries(bounds, ['delivered', 'relayed', 'deferred', 'bounced'], rows),
+    engagement: {
+      delivered: engagement.delivered,
+      opened: engagement.opened ?? 0,
+      clicked: engagement.clicked ?? 0,
+      complained: engagement.complained ?? 0,
+    },
+    bounceRate: gauges.series('ses.bounce_rate', '', bounds.from, bounds.to, bounds.step),
+    complaintRate: gauges.series('ses.complaint_rate', '', bounds.from, bounds.to, bounds.step),
+    intake: {
+      enabled,
+      events,
+      topics,
+      region,
+      hook: admin ? `${settings.get('general').publicUrl}${hookPath}` : null,
+      lastEventAt: ctx.cursors.get<number>('ses.last_event'),
+    },
+  }
+}
+
+export function quarantineOverview(ctx: Context): QuarantineOverview {
+  const snapshot = ctx.snapshots.get<QuarantineItem[]>('quarantine')
+  if (!snapshot) return { at: null, data: [] }
+  const messages = new Map(
+    ctx.db
+      .all<{ id: number; qid: string }>('SELECT id, qid FROM messages WHERE qid IN (SELECT value FROM json_each(?)) ORDER BY id', [
+        JSON.stringify(snapshot.data.map((item) => item.qid)),
+      ])
+      .map((row) => [row.qid, row.id]),
+  )
+  return { at: snapshot.at, data: snapshot.data.map((item) => ({ ...item, message: messages.get(item.qid) ?? null })) }
+}
+
+export function mailboxOverview(ctx: Context): MailboxOverview {
+  const since = Date.now() - DAY
+  const sent = new Map(
+    ctx.db
+      .all<{ user: string; n: number; failed: number }>(
+        `SELECT m.user AS user, count(*) AS n, sum(d.status IN ('bounced', 'expired')) AS failed FROM messages m JOIN deliveries d ON d.message = m.id
+         WHERE m.first_at >= ? AND m.user IS NOT NULL GROUP BY m.user`,
+        [since],
+      )
+      .map((row) => [row.user, row]),
+  )
+  const received = new Map(
+    ctx.db
+      .all<{ rcpt: string; n: number }>(
+        "SELECT rcpt, count(*) AS n FROM deliveries WHERE last_at >= ? AND direction IN ('in', 'internal') AND status = 'delivered' GROUP BY rcpt",
+        [since],
+      )
+      .map((row) => [row.rcpt, row.n]),
+  )
+  const attacks = new Map(
+    ctx.db
+      .all<{ user: string; n: number }>('SELECT user, count(*) AS n FROM auth_failures WHERE at >= ? AND user IS NOT NULL GROUP BY user', [
+        since,
+      ])
+      .map((row) => [row.user, row.n]),
+  )
+  const snapshot = ctx.snapshots.get<Mailbox[]>('mailboxes')
+  return {
+    at: snapshot?.at ?? null,
+    writable: ctx.snapshots.data<boolean>('mailcow.writable'),
+    domains: ctx.snapshots.data('domains') ?? [],
+    mailboxes: (snapshot?.data ?? []).map((mailbox) => ({
+      ...mailbox,
+      sent24h: sent.get(mailbox.address)?.n ?? 0,
+      failed24h: sent.get(mailbox.address)?.failed ?? 0,
+      received24h: received.get(mailbox.address) ?? 0,
+      attacks24h: attacks.get(mailbox.address) ?? 0,
+    })),
+    aliases: ctx.snapshots.data('aliases') ?? [],
+    routes: ctx.snapshots.data('routes') ?? [],
+    password: ctx.snapshots.data('mailcow.policy'),
+  }
+}
+
+export function domainOverview(ctx: Context): DomainOverview {
+  const domains = ownDomains(ctx)
+  return {
+    server: ctx.snapshots.data('server'),
+    domains: domains.map((domain) => ctx.snapshots.data<DomainReport>(`domain.${domain}`) ?? { domain, at: 0, checks: [] }),
+    changes: ctx.db.all<DomainChange>('SELECT domain, at, record, before, after FROM domain_changes ORDER BY at DESC LIMIT 100'),
+    hosting: ctx.dns.hosting([...new Set([...domains, mailHostname(ctx)].filter(Boolean))]),
+    edits: ctx.dns.edits(100),
+    mailcow: (ctx.snapshots.data<MailDomain[]>('domains') ?? []).map((domain) => domain.name),
+    writable: ctx.snapshots.data<boolean>('mailcow.writable'),
+  }
+}
+
+export function routeOverview(ctx: Context): RouteOverview {
+  const since = Date.now() - 7 * DAY
+  const snapshot = ctx.snapshots.get<MailRoute[]>('routes')
+  const domains = ctx.snapshots.data<MailDomain[]>('domains') ?? []
+  const mailboxes = ctx.snapshots.data<Mailbox[]>('mailboxes') ?? []
+  const identities = ctx.snapshots.data<SesIdentity[]>('ses.identities')
+  const count = (where: string, params: (string | number)[]): RouteStats => {
+    const row = ctx.db.get<{ sent: number; delivered: number; deferred: number; bounced: number; lastAt: number | null }>(
+      `SELECT count(*) AS sent, coalesce(sum(status IN ('delivered', 'relayed')), 0) AS delivered, coalesce(sum(status = 'deferred'), 0) AS deferred,
+         coalesce(sum(status IN ('bounced', 'expired')), 0) AS bounced, max(last_at) AS lastAt FROM deliveries WHERE ${where}`,
+      params,
+    )
+    return row ?? { sent: 0, delivered: 0, deferred: 0, bounced: 0, lastAt: null }
+  }
+  const routes = (snapshot?.data ?? []).map((route) => ({
+    ...route,
+    title: routeTitle(route.host),
+    domains: domains.filter((domain) => domain.route === route.id).map((domain) => domain.name),
+    mailboxes: mailboxes.filter((mailbox) => mailbox.route === route.id).map((mailbox) => mailbox.address),
+    stats: count("relay_host = ? AND last_at >= ? AND direction = 'out'", [route.host, since]),
+  }))
+  const hosts = [...new Set(routes.map((route) => route.host))]
+  const verified = (domain: string) => {
+    if (!ctx.settings.get('ses').enabled || !identities) return null
+    const found = identities.filter((identity) => domain === identity.name || domain.endsWith(`.${identity.name}`))
+    return found.some((identity) => identity.verified) ? 'verified' : found.length > 0 ? 'pending' : 'missing'
+  }
+  return {
+    at: snapshot?.at ?? null,
+    writable: ctx.snapshots.data<boolean>('mailcow.writable'),
+    since,
+    routes,
+    direct: count(
+      `source = 'mailcow' AND last_at >= ? AND direction = 'out' AND relay_host IS NOT NULL${hosts.length > 0 ? ` AND relay_host NOT IN (${hosts.map(() => '?').join(', ')})` : ''}`,
+      [since, ...hosts],
+    ),
+    domains: domains.map((domain) => ({
+      name: domain.name,
+      route: domain.route,
+      ses: verified(domain.name),
+      mailboxes: mailboxes
+        .filter((mailbox) => mailbox.domain === domain.name)
+        .map((mailbox) => ({ address: mailbox.address, route: mailbox.route })),
+    })),
+    ses: { connected: ctx.clients().ses.configured, region: ctx.settings.get('ses').region },
+  }
+}
+
+export function loginFailures(db: Db, range: Range): LoginFailures {
+  const bounds = boundsOf(range)
+  const rows = db.all<{ ts: number; name: string; value: number }>(
+    "SELECT at AS ts, 'failed' AS name, count(*) AS value FROM auth_failures WHERE at >= ? GROUP BY 1",
+    [bounds.from],
+  )
+  const top = (column: string, other: string) =>
+    db.all<{ key: string; count: number; spread: number; lastAt: number }>(
+      `SELECT ${column} AS key, count(*) AS count, count(DISTINCT ${other}) AS spread, max(at) AS lastAt FROM auth_failures WHERE at >= ? AND ${column} IS NOT NULL AND ${column} <> '' GROUP BY 1 ORDER BY count DESC LIMIT 15`,
+      [bounds.from],
+    )
+  return {
+    range: bounds,
+    total: rows.reduce((sum, row) => sum + row.value, 0),
+    series: fillSeries(bounds, ['failed'], rows),
+    addresses: top('ip', 'user'),
+    users: top('user', 'ip'),
+  }
+}
+
+export function serviceOverview(ctx: Context): ServiceOverview {
+  const now = Date.now()
+  const since = now - DAY
+  const slot = 16 * 60_000
+  const slots = Math.floor(DAY / slot)
+  const history = ctx.db.all<{ dim: string; slot: number; ok: number; latency: number | null }>(
+    `SELECT dim, CAST((ts - :since) / :slot AS INTEGER) AS slot, min(CASE WHEN metric = 'probe.ok' THEN value END) AS ok, avg(CASE WHEN metric = 'probe.latency' THEN value END) AS latency
+     FROM gauges WHERE metric IN ('probe.ok', 'probe.latency') AND ts >= :since GROUP BY 1, 2`,
+    { since, slot },
+  )
+  const uptime = ctx.db.all<{ dim: string; share: number }>(
+    "SELECT dim, avg(value) AS share FROM gauges WHERE metric = 'probe.ok' AND ts >= ? GROUP BY dim",
+    [now - 30 * DAY],
+  )
+  const probes = ctx.snapshots.get<ProbeResult[]>('probes')
+  const roundtrip = ctx.snapshots.data<RoundtripRun[]>('roundtrip') ?? []
+  return {
+    at: probes?.at ?? null,
+    since,
+    slot,
+    probes: (probes?.data ?? []).map((probe) => {
+      const own = history.filter((row) => row.dim === probe.id)
+      const strip = Array.from({ length: slots }, (_, index) => {
+        const row = own.find((entry) => entry.slot === index)
+        return row ? { ok: row.ok === 1, latency: row.latency } : null
+      })
+      return { ...probe, strip, uptime: uptime.find((row) => row.dim === probe.id)?.share ?? null }
+    }),
+    host: ctx.snapshots.get('host'),
+    containers: ctx.snapshots.get('containers'),
+    bans: ctx.snapshots.get('bans'),
+    roundtrip,
+    roundtripEnabled: ctx.settings.get('roundtrip').enabled || roundtrip.length > 0,
+    disk: ctx.gauges.series('host.disk', '', now - 30 * DAY, now, DAY / 2),
+    sources: ctx.scheduler.status(),
+  }
+}
+
+export function listLogs(
+  db: Db,
+  filter: { service?: string; priority?: string; q?: string; cursor?: string; limit?: number },
+): { items: LogLine[]; next: string | null } {
+  const parts = ['1 = 1']
+  const params: Record<string, string | number> = {}
+  if (filter.service) {
+    parts.push('service = :service')
+    params.service = filter.service
+  }
+  if (filter.priority === 'problem') parts.push("priority NOT IN ('info', 'notice', 'debug', '6', '5', '7')")
+  const [at, id] = (filter.cursor ?? '').split('-').map(Number)
+  if (filter.cursor && Number.isFinite(at) && Number.isFinite(id)) {
+    parts.push('(at < :at OR (at = :at AND id < :id))')
+    params.at = at!
+    params.id = id!
+  }
+  if (filter.q?.trim()) {
+    parts.push("(message LIKE :like ESCAPE '\\' OR program LIKE :like ESCAPE '\\')")
+    params.like = like(filter.q.trim())
+  }
+  const limit = Math.min(filter.limit ?? 300, 1000)
+  const items = db.all<LogLine>(`SELECT * FROM logs WHERE ${parts.join(' AND ')} ORDER BY at DESC, id DESC LIMIT :limit`, {
+    ...params,
+    limit,
+  })
+  const last = items.at(-1)
+  return { items, next: items.length === limit && last ? `${last.at}-${last.id}` : null }
+}
+
+export function logServices(db: Db): { service: string; count: number; lastAt: number }[] {
+  return db.all('SELECT service, count(*) AS count, max(at) AS lastAt FROM logs GROUP BY service ORDER BY service')
+}
+
+export function listingHistory(db: Db): ListingHistory[] {
+  return db.all<ListingHistory>(
+    'SELECT target, list, code, reason, first_at AS firstAt, last_at AS lastAt, cleared_at AS clearedAt FROM listings ORDER BY cleared_at IS NOT NULL, first_at DESC LIMIT 200',
+  )
+}
+
+export async function dmarcOverview(ctx: Context, range: Range, domain: string | null): Promise<DmarcOverview> {
+  const { db } = ctx
+  const bounds = boundsOf(range)
+  const params: Params = { from: bounds.from, domain }
+  const scope = 'r.end_at >= :from AND (:domain IS NULL OR r.domain = :domain)'
+  const summary = db.all<DmarcSummary & { policy: string | null }>(
+    `SELECT r.domain AS domain, count(DISTINCT r.id) AS reports, sum(w.n) AS messages,
+      sum(CASE WHEN w.dkim = 'pass' OR w.spf = 'pass' THEN w.n ELSE 0 END) AS aligned,
+      sum(CASE WHEN w.spf = 'pass' THEN w.n ELSE 0 END) AS spf, sum(CASE WHEN w.dkim = 'pass' THEN w.n ELSE 0 END) AS dkim,
+      sum(CASE WHEN w.disposition = 'reject' THEN w.n ELSE 0 END) AS rejected, sum(CASE WHEN w.disposition = 'quarantine' THEN w.n ELSE 0 END) AS quarantined,
+      (SELECT json_extract(policy, '$.p') FROM dmarc_reports WHERE domain = r.domain ORDER BY end_at DESC LIMIT 1) AS policy
+     FROM dmarc_reports r JOIN dmarc_rows w ON w.report = r.id WHERE ${scope} GROUP BY r.domain ORDER BY messages DESC`,
+    params,
+  )
+  const own = new Set(await mailAddresses(ctx))
+  const sources = db
+    .all<Omit<DmarcSource, 'disposition' | 'own'> & { rejected: number; quarantined: number; untouched: number }>(
+      `SELECT w.ip AS ip, max(w.host) AS host, r.domain AS domain, sum(w.n) AS messages,
+        sum(CASE WHEN w.dkim = 'pass' OR w.spf = 'pass' THEN w.n ELSE 0 END) AS aligned,
+        sum(CASE WHEN w.spf = 'pass' THEN w.n ELSE 0 END) AS spf, sum(CASE WHEN w.dkim = 'pass' THEN w.n ELSE 0 END) AS dkim,
+        sum(CASE WHEN w.disposition = 'reject' THEN w.n ELSE 0 END) AS rejected, sum(CASE WHEN w.disposition = 'quarantine' THEN w.n ELSE 0 END) AS quarantined,
+        sum(CASE WHEN w.disposition = 'none' THEN w.n ELSE 0 END) AS untouched, count(DISTINCT r.org) AS orgs, max(r.end_at) AS lastAt
+       FROM dmarc_reports r JOIN dmarc_rows w ON w.report = r.id WHERE ${scope} GROUP BY w.ip, r.domain ORDER BY messages DESC LIMIT 200`,
+      params,
+    )
+    .map(({ rejected, quarantined, untouched, ...row }): DmarcSource => ({
+      ...row,
+      disposition: { none: untouched, quarantine: quarantined, reject: rejected },
+      own: own.has(row.ip),
+    }))
+  const rows = db.all<{ ts: number; name: string; value: number }>(
+    `SELECT r.end_at - 1 AS ts, CASE WHEN w.dkim = 'pass' OR w.spf = 'pass' THEN 'aligned' ELSE 'failed' END AS name, sum(w.n) AS value
+     FROM dmarc_reports r JOIN dmarc_rows w ON w.report = r.id WHERE ${scope} GROUP BY 1, 2`,
+    params,
+  )
+  const reports = db.all<DmarcReportItem>(
+    `SELECT r.id AS id, r.org AS org, r.domain AS domain, r.begin_at AS beginAt, r.end_at AS endAt, sum(w.n) AS messages,
+      sum(CASE WHEN w.dkim = 'pass' OR w.spf = 'pass' THEN w.n ELSE 0 END) AS aligned
+     FROM dmarc_reports r JOIN dmarc_rows w ON w.report = r.id WHERE ${scope} GROUP BY r.id ORDER BY r.end_at DESC LIMIT 200`,
+    params,
+  )
+  const tls = db
+    .all<Omit<TlsReportItem, 'failures'> & { failures: string }>(
+      `SELECT id, org, domain, begin_at AS beginAt, end_at AS endAt, policy_type AS policyType, success, failure, failures
+       FROM tls_reports WHERE end_at >= :from AND (:domain IS NULL OR domain = :domain) ORDER BY end_at DESC LIMIT 200`,
+      params,
+    )
+    .map((row): TlsReportItem => ({ ...row, failures: JSON.parse(row.failures) as TlsReportItem['failures'] }))
+  return {
+    range: bounds,
+    summary,
+    sources,
+    reports,
+    tls,
+    series: fillSeries(bounds, ['aligned', 'failed'], rows),
+    mailbox: ctx.settings.get('reports').enabled,
+  }
+}
+
+export function csv(rows: (string | number | null)[][]): string {
+  const cell = (value: string | number | null) => {
+    if (value === null) return ''
+    const text = String(value)
+    const safe = typeof value === 'string' && /^[=+\-@\t\r]/.test(text) ? `'${text}` : text
+    return /[";\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
+  }
+  return `\uFEFF${rows.map((row) => row.map(cell).join(';')).join('\r\n')}\r\n`
+}
+
+export function gaugePoints(points: { ts: number; value: number }[], name: string): Point[] {
+  return points.map((point) => ({ ts: point.ts, [name]: point.value }))
+}
+
+export type { Direction, Status }

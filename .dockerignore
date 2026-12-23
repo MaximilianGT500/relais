@@ -1,0 +1,8 @@
+*
+!package.json
+!package-lock.json
+!vite.config.ts
+!shared
+!web
+!server
+!docker/relais
