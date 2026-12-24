@@ -1,3 +1,5 @@
+import { Problem } from '@shared/problem.ts'
+import { m } from '@shared/speech.ts'
 import { KEYS } from '../keys.ts'
 
 const CONSTANTS = (() => {
@@ -90,13 +92,23 @@ export function generateKeyPairSync(_: 'rsa', { modulusLength }: { modulusLength
   return { publicKey: { export: () => ({ toString: () => text }) } }
 }
 
+export const randomBytes = (length: number) => ({
+  toString: (_encoding: 'base64url') =>
+    btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(length))))
+      .replaceAll('+', '-')
+      .replaceAll('/', '_')
+      .replaceAll('=', ''),
+})
+
 const missing = () => {
-  throw new Error('In der Demo nicht enthalten')
+  throw new Problem(m`In der Demo nicht enthalten`)
 }
 export const createHmac = missing
 export const createCipheriv = missing
 export const createDecipheriv = missing
+export const createVerify = missing
 export const hkdfSync = missing
-export const randomBytes = missing
 export const scrypt = missing
 export const timingSafeEqual = missing
+export const verify = missing
+export const X509Certificate = missing

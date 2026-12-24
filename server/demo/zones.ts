@@ -4,6 +4,8 @@ import { createKey, DemoMailcow } from './mailcow.ts'
 import type { Dice } from './random.ts'
 import { ADDRESSES, DEMO_KEY, HOSTNAME } from './world.ts'
 
+export const SCALEWAY_SELECTOR = 'b7d1f2c0-4e5a-4c1b-9f27-2a6f0c9d8e31'
+
 export interface DemoIdentity {
   name: string
   tokens: string[]
@@ -30,6 +32,7 @@ export function createMailcow(): DemoMailcow {
   mailcow.relay('[email-smtp.eu-central-1.amazonaws.com]:587', 'AKIADEMO7EXAMPLE', 'demo-smtp-passwort')
   mailcow.relay('[smtp-relay.brevo.com]:587', 'emi@emi.example', 'demo-smtp-schluessel')
   mailcow.box('newsletter@lea-shop.example')!.attributes.relayhost = '1'
+  mailcow.box('rechnung@mia-studio.example')!.attributes.relayhost = '2'
   mailcow.mtaSts.set('emi.example', { mode: 'enforce', mx: HOSTNAME, max_age: '604800' })
   mailcow.mtaSts.set('mia-studio.example', { mode: 'testing', mx: HOSTNAME, max_age: '86400' })
   return mailcow
@@ -44,6 +47,11 @@ export function createZones(mailcow: DemoMailcow, dice: Dice) {
     { name: 'mia-studio.example', tokens: tokens(), mailFrom: '', set: '' },
     { name: 'emi@emi.example', tokens: [], mailFrom: '', set: '' },
   ]
+  const serviceKeys = {
+    brevo: `k=rsa;p=${createKey(1024).pubkey}`,
+    brevoCode: `brevo-code:${dice.hex(32)}`,
+    scaleway: `v=DKIM1; h=sha256; k=rsa; p=${createKey(2048).pubkey}`,
+  }
   const easyDkim = (name: string) =>
     identities
       .find((identity) => identity.name === name)!
@@ -59,9 +67,10 @@ export function createZones(mailcow: DemoMailcow, dice: Dice) {
       ['AAAA', 'mail', six, 1],
       ['A', 'relais', '203.0.113.26', 1],
       ['MX', '@', `10 ${HOSTNAME}`, 1],
-      ['TXT', '@', 'v=spf1 mx -all', 1],
+      ['TXT', '@', 'v=spf1 mx include:_spf.tem.scaleway.com -all', 1],
       ['TXT', '@', 'google-site-verification=Zk3bqDemoEintrag7Fh2', 1],
       ['TXT', 'dkim._domainkey', mailcow.keys['emi.example']!.record, 1],
+      ['TXT', `${SCALEWAY_SELECTOR}._domainkey`, serviceKeys.scaleway, 1],
       ['TXT', '_dmarc', 'v=DMARC1; p=reject; rua=mailto:dmarc@emi.example; adkim=s; aspf=s', 1],
       ['TXT', 'mia-studio.example._report._dmarc', 'v=DMARC1', 1],
       ['TXT', '_mta-sts', 'v=STSv1; id=20261102', 1],
@@ -107,7 +116,9 @@ export function createZones(mailcow: DemoMailcow, dice: Dice) {
       ['A', '@', '203.0.113.85'],
       ['MX', '@', `10 ${HOSTNAME}`],
       ['TXT', '@', `v=spf1 mx a:${HOSTNAME} include:amazonses.com ~all`],
+      ['TXT', '@', serviceKeys.brevoCode],
       ['TXT', 'dkim._domainkey', mailcow.keys['mia-studio.example']!.record],
+      ['TXT', 'mail._domainkey', serviceKeys.brevo],
       ['TXT', '_dmarc', 'v=DMARC1; p=quarantine; rua=mailto:dmarc@emi.example'],
       ['TXT', '_mta-sts', 'v=STSv1; id=20261102'],
       ['A', 'mta-sts', four],
@@ -117,5 +128,5 @@ export function createZones(mailcow: DemoMailcow, dice: Dice) {
       ...easyDkim('mia-studio.example'),
     ],
   )
-  return { cloudflare, hetzner, elsewhere, identities }
+  return { cloudflare, hetzner, elsewhere, identities, serviceKeys }
 }

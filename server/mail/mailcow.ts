@@ -1,10 +1,13 @@
+import { m, type Text } from '../../shared/speech.ts'
 import type {
   BanInfo,
   ContainerInfo,
+  DkimKey,
   HostInfo,
   MailAlias,
   Mailbox,
   MailDomain,
+  MailFeature,
   MailProtocol,
   MailRoute,
   QuarantineItem,
@@ -14,106 +17,69 @@ import { InputError, http, parseJson, type HttpOptions } from '../lib/http.ts'
 import { classifyFailure } from '../parsers/failure.ts'
 import { detectProvider } from '../parsers/provider.ts'
 import { domainOf } from '../ingest/ledger.ts'
+import { Problem } from '../../shared/problem.ts'
 import type { Settings } from '../settings.ts'
-import { Gate } from './gate.ts'
+import { Gate } from '../sources/gate.ts'
+import type { AliasDraft, MailboxDraft, MailServer, PasswordPolicy, QuarantineAction, QueueAction, RouteDraft, RouteTest } from './types.ts'
 
 export type LogService =
   'postfix' | 'dovecot' | 'netfilter' | 'watchdog' | 'acme' | 'sogo' | 'ratelimited' | 'rspamd-history' | 'rspamd-stats' | 'sasl'
-export type QueueAction = 'deliver' | 'hold' | 'unhold' | 'delete' | 'flush'
-export type QuarantineAction = 'release' | 'learnham' | 'learnspam' | 'delete'
 
 type Json = Record<string, unknown>
 
-type Said = string | ((...values: string[]) => string)
+type Said = string | ((...values: string[]) => Text)
 
-const QUOTA_CLASH = 'Die Speichergrenzen dieser Domain widersprechen sich in Mailcow. Prüfe sie dort zuerst.'
+const about =
+  (named: (name: string) => Text, plain: Text) =>
+  (name = ''): Text =>
+    name ? named(name) : plain
+
+const QUOTA_CLASH = m`Die Speichergrenzen dieser Domain widersprechen sich in Mailcow. Prüfe sie dort zuerst.`
 
 const MESSAGES: Record<string, Said> = {
-  'authentication failed': 'Mailcow akzeptiert den API-Key nicht',
-  'API read/write access denied': 'Der API-Key darf nur lesen. Für diese Aktion braucht er Lese-Schreib-Zugriff.',
-  access_denied: 'Mailcow verweigert den Zugriff',
-  mailbox_invalid: 'Mailcow hält diese Adresse für ungültig',
-  username_invalid: 'Mailcow hält diese Adresse für ungültig',
-  object_exists: (name = 'Das') => `${name} gibt es schon`,
-  is_alias: (name = 'Die Adresse') => `${name} ist schon ein Alias`,
-  is_alias_or_mailbox: (name = 'Die Adresse') => `${name} ist schon vergeben`,
-  is_spam_alias: (name = 'Die Adresse') => `${name} ist schon ein temporärer Alias`,
-  domain_not_found: (name = '') => `Die Domain ${name} gibt es in Mailcow nicht`,
-  domain_invalid: 'Diese Domain gibt es in Mailcow nicht',
-  password_complexity: 'Das Passwort erfüllt die Vorgaben von Mailcow nicht',
-  password_mismatch: 'Die beiden Passwörter sind verschieden',
-  max_mailbox_exceeded: (now = '', most = '') => `Die Domain hat schon ${now} von ${most} erlaubten Postfächern`,
-  mailbox_quota_exceeded: (most = '') => `In dieser Domain sind je Postfach höchstens ${most} MB erlaubt`,
-  mailbox_quota_left_exceeded: (left = '') => `In dieser Domain sind nur noch ${left} MB frei`,
-  unlimited_quota_acl: 'Unbegrenzter Speicher ist hier nicht erlaubt',
-  max_alias_exceeded: 'Die Domain hat schon alle erlaubten Aliasse',
-  alias_empty: 'Die Adresse fehlt',
-  alias_invalid: (name = 'Die Adresse') => `${name} ist kein gültiger Alias`,
-  alias_goto_identical: 'Alias und Ziel sind dieselbe Adresse',
-  alias_group_managed: 'Diesen Alias verwaltet eine Gruppe in Mailcow',
-  goto_empty: 'Das Ziel fehlt',
-  goto_invalid: (name = 'Das Ziel') => `${name} ist kein gültiges Ziel`,
-  external_goto_denied: (name = 'Das Ziel') => `Mailcow erlaubt keine Weiterleitung nach außen: ${name}`,
-  comment_too_long: 'Der Kommentar darf höchstens 160 Zeichen haben',
-  relayhost_invalid: 'Diesen Versandweg gibt es nicht mehr',
-  invalid_host: 'Mailcow hält den Server für ungültig',
-  dkim_domain_or_sel_invalid: 'Mailcow hat für diese Domain schon einen Schlüssel oder lehnt den Selektor ab',
-  dkim_domain_or_sel_exists: 'Mailcow hat für diese Domain schon einen Schlüssel',
-  rl_timeframe: 'Der Zeitraum für das Sendelimit ist ungültig',
+  'authentication failed': m`Mailcow akzeptiert den API-Key nicht`,
+  'API read/write access denied': m`Der API-Key darf nur lesen. Für diese Aktion braucht er Lese-Schreib-Zugriff.`,
+  access_denied: m`Mailcow verweigert den Zugriff`,
+  mailbox_invalid: m`Mailcow hält diese Adresse für ungültig`,
+  username_invalid: m`Mailcow hält diese Adresse für ungültig`,
+  object_exists: about((name) => m`${name} gibt es schon`, m`Das gibt es schon`),
+  is_alias: about((name) => m`${name} ist schon ein Alias`, m`Diese Adresse ist schon ein Alias`),
+  is_alias_or_mailbox: about((name) => m`${name} ist schon vergeben`, m`Diese Adresse ist schon vergeben`),
+  is_spam_alias: about((name) => m`${name} ist schon ein temporärer Alias`, m`Diese Adresse ist schon ein temporärer Alias`),
+  domain_not_found: (name = '') => m`Die Domain ${name} gibt es in Mailcow nicht`,
+  domain_invalid: m`Diese Domain gibt es in Mailcow nicht`,
+  password_complexity: m`Das Passwort erfüllt die Vorgaben von Mailcow nicht`,
+  password_mismatch: m`Die beiden Passwörter sind verschieden`,
+  max_mailbox_exceeded: (now = '', most = '') => m`Die Domain hat schon ${now} von ${most} erlaubten Postfächern`,
+  mailbox_quota_exceeded: (most = '') => m`In dieser Domain sind je Postfach höchstens ${most} MB erlaubt`,
+  mailbox_quota_left_exceeded: (left = '') => m`In dieser Domain sind nur noch ${left} MB frei`,
+  unlimited_quota_acl: m`Unbegrenzter Speicher ist hier nicht erlaubt`,
+  max_alias_exceeded: m`Die Domain hat schon alle erlaubten Aliasse`,
+  alias_empty: m`Die Adresse fehlt`,
+  alias_invalid: about((name) => m`${name} ist kein gültiger Alias`, m`Das ist kein gültiger Alias`),
+  alias_goto_identical: m`Alias und Ziel sind dieselbe Adresse`,
+  alias_group_managed: m`Diesen Alias verwaltet eine Gruppe in Mailcow`,
+  goto_empty: m`Das Ziel fehlt`,
+  goto_invalid: about((name) => m`${name} ist kein gültiges Ziel`, m`Das ist kein gültiges Ziel`),
+  external_goto_denied: about(
+    (name) => m`Mailcow erlaubt keine Weiterleitung nach außen: ${name}`,
+    m`Mailcow erlaubt keine Weiterleitung nach außen`,
+  ),
+  comment_too_long: m`Der Kommentar darf höchstens 160 Zeichen haben`,
+  relayhost_invalid: m`Diesen Versandweg gibt es nicht mehr`,
+  invalid_host: m`Mailcow hält den Server für ungültig`,
+  dkim_domain_or_sel_invalid: m`Mailcow hat für diese Domain schon einen Schlüssel oder lehnt den Selektor ab`,
+  dkim_domain_or_sel_exists: m`Mailcow hat für diese Domain schon einen Schlüssel`,
+  rl_timeframe: m`Der Zeitraum für das Sendelimit ist ungültig`,
   mailbox_defquota_exceeds_mailbox_maxquota: QUOTA_CLASH,
   mailbox_quota_exceeds_domain_quota: QUOTA_CLASH,
   defquota_empty: QUOTA_CLASH,
   maxquota_empty: QUOTA_CLASH,
   max_quota_in_use: QUOTA_CLASH,
   domain_quota_m_in_use: QUOTA_CLASH,
-  'Cannot add item': 'Mailcow konnte den Eintrag nicht anlegen',
-  'Cannot edit item': 'Mailcow konnte die Änderung nicht speichern',
-  'Cannot delete item': 'Mailcow konnte den Eintrag nicht löschen',
-}
-
-export interface MailboxDraft {
-  name: string
-  active: boolean
-  quota: number
-  password: string
-  protocols: MailProtocol[]
-  webmail: boolean
-  forceTlsIn: boolean
-  forceTlsOut: boolean
-  forcePassword: boolean
-  route: number
-  limit: { value: number; frame: string } | null
-}
-
-export interface AliasDraft {
-  address: string
-  goto: string[]
-  target: MailAlias['target']
-  active: boolean
-  senderAllowed: boolean
-  comment: string
-}
-
-export interface RouteDraft {
-  host: string
-  port: number
-  user: string
-  password: string
-}
-
-export interface PasswordPolicy {
-  length: number
-  letters: boolean
-  numbers: boolean
-  mixedCase: boolean
-  special: boolean
-}
-
-export interface RouteTest {
-  ok: boolean
-  cause: string | null
-  answer: string
-  dialog: string[]
+  'Cannot add item': m`Mailcow konnte den Eintrag nicht anlegen`,
+  'Cannot edit item': m`Mailcow konnte die Änderung nicht speichern`,
+  'Cannot delete item': m`Mailcow konnte den Eintrag nicht löschen`,
 }
 
 const number = (value: unknown) => (value === null || value === undefined || value === '' ? 0 : Number(value) || 0)
@@ -121,17 +87,20 @@ const string = (value: unknown) => (value === null || value === undefined ? '' :
 const truthy = (value: unknown) => value === 1 || value === '1' || value === true
 const seconds = (value: unknown) => (number(value) > 0 ? number(value) * 1000 : null)
 
-const readable = (size: string) => size.replace('.', ',').replace(/\s*([KMGTP])i?B?$/, ' $1B')
+const bytesOf = (size: string): number | null => {
+  const match = /^([\d.,]+)\s*([KMGTP]?)/i.exec(size)
+  return match ? Number(match[1]!.replace(',', '.')) * 1024 ** ' KMGTP'.indexOf(match[2]!.toUpperCase() || ' ') : null
+}
 
-function explain(body: unknown, status: number): string {
+function explain(body: unknown, status: number): Text {
   const first = (Array.isArray(body) ? body.find((entry) => entry?.type !== 'success') : body) as { msg?: unknown } | undefined
   const raw = Array.isArray(first?.msg) ? first.msg.join(' ') : string(first?.msg)
   if (raw.startsWith('api access denied for ip'))
-    return `Mailcow lässt die IP ${raw.split(' ').at(-1)} nicht zu. Trage sie beim API-Key ein.`
+    return m`Mailcow lässt die IP ${raw.split(' ').at(-1)} nicht zu. Trage sie beim API-Key ein.`
   const [key = raw, ...values] = Array.isArray(first?.msg) ? first.msg.map(string) : [raw]
   const said = MESSAGES[key]
   if (said) return typeof said === 'string' ? said : said(...values)
-  return raw || `Mailcow antwortet mit HTTP ${status}`
+  return raw || m`Mailcow antwortet mit HTTP ${status}`
 }
 
 const PROTOCOLS: MailProtocol[] = ['imap', 'pop3', 'smtp', 'sieve', 'eas', 'dav']
@@ -161,13 +130,13 @@ const unescape = (text: string) =>
     .replaceAll('&amp;', '&')
 
 const CAUSES: [RegExp, string][] = [
-  [/^535\b|^530\b|Authentication (credentials invalid|failed)/i, 'Benutzer oder Passwort stimmen nicht'],
-  [/not verified/i, 'Der Dienst hat diesen Absender noch nicht bestätigt'],
-  [/sending (is )?paused|account is suspended/i, 'Der Dienst hat dein Konto für den Versand gesperrt'],
-  [/getaddrinfo|Name or service not known|No address associated/i, 'Den Namen des Servers gibt es im DNS nicht'],
-  [/Connection refused/i, 'Der Server nimmt auf diesem Port keine Verbindung an'],
-  [/timed? ?out/i, 'Der Server antwortet nicht. Vielleicht sperrt eine Firewall diesen Port.'],
-  [/unreachable|No route to host/i, 'Der Server ist von Mailcow aus nicht erreichbar'],
+  [/^535\b|^530\b|Authentication (credentials invalid|failed)/i, m`Benutzer oder Passwort stimmen nicht`],
+  [/not verified/i, m`Der Dienst hat diesen Absender noch nicht bestätigt`],
+  [/sending (is )?paused|account is suspended/i, m`Der Dienst hat dein Konto für den Versand gesperrt`],
+  [/getaddrinfo|Name or service not known|No address associated/i, m`Den Namen des Servers gibt es im DNS nicht`],
+  [/Connection refused/i, m`Der Server nimmt auf diesem Port keine Verbindung an`],
+  [/timed? ?out/i, m`Der Server antwortet nicht. Vielleicht sperrt eine Firewall diesen Port.`],
+  [/unreachable|No route to host/i, m`Der Server ist von Mailcow aus nicht erreichbar`],
 ]
 
 const FROM_SERVER = 'SERVER -> CLIENT: '
@@ -211,7 +180,7 @@ function refusalIn(dialog: string[]): string | null {
 export function readRelayTest(page: string): RouteTest {
   const dialog = tidyDialog(page)
   if (dialog.length === 0)
-    return { ok: false, cause: 'Mailcow hat den Test nicht ausgeführt. Der API-Key braucht Lese-Schreib-Zugriff.', answer: '', dialog }
+    return { ok: false, cause: m`Mailcow hat den Test nicht ausgeführt. Der API-Key braucht Lese-Schreib-Zugriff.`, answer: '', dialog }
   const failed = dialog.findLast((line) => /SMTP ERROR|Connection failed|Unknown transport|Permission denied/i.test(line))
   const body = dialog.findIndex((line) => /^CLIENT -> SERVER: DATA/i.test(line))
   const accepted = body === -1 ? undefined : dialog.slice(body).findLast((line) => line.startsWith(`${FROM_SERVER}250`))
@@ -227,7 +196,30 @@ function rows(body: unknown): Json[] {
   return []
 }
 
-export class MailcowClient {
+const FEATURES: MailFeature[] = [
+  'aliases',
+  'bans',
+  'catch_all',
+  'comments',
+  'containers',
+  'dkim_replace',
+  'hold',
+  'host',
+  'limits',
+  'mailbox_details',
+  'mta_sts',
+  'protocols',
+  'quarantine',
+  'route_switch',
+  'route_test',
+  'rspamd',
+  'tls_policy',
+]
+
+export class MailcowClient implements MailServer {
+  readonly kind = 'mailcow'
+  readonly title = 'Mailcow'
+  readonly features = FEATURES
   readonly #settings: Settings['mailcow']
   readonly #gate = new Gate()
   #writable: boolean | null = null
@@ -245,7 +237,7 @@ export class MailcowClient {
   }
 
   async #call(path: string, options: HttpOptions = {}): Promise<unknown> {
-    if (!this.configured) throw new Error('Mailcow ist noch nicht eingerichtet')
+    if (!this.configured) throw new Problem(m`Mailcow ist noch nicht eingerichtet`)
     const response = await this.#gate.pass(
       () =>
         http(`${this.#settings.url}/api/v1/${path}`, {
@@ -258,12 +250,12 @@ export class MailcowClient {
     )
     const body = parseJson<unknown>(response.text)
     if (response.status === 403) throw new InputError(explain(body, response.status))
-    if (response.status >= 400) throw new Error(explain(body, response.status))
+    if (response.status >= 400) throw new Problem(explain(body, response.status))
     if (body === null)
-      throw new Error(
-        response.text.trimStart().startsWith('<') ? 'Unter dieser Adresse antwortet keine Mailcow-API' : 'Antwort ist kein gültiges JSON',
+      throw new Problem(
+        response.text.trimStart().startsWith('<') ? m`Unter dieser Adresse antwortet keine Mailcow-API` : m`Antwort ist kein gültiges JSON`,
       )
-    if (!Array.isArray(body) && (body as Json).type === 'error') throw new Error(explain(body, response.status))
+    if (!Array.isArray(body) && (body as Json).type === 'error') throw new Problem(explain(body, response.status))
     return body
   }
 
@@ -335,8 +327,8 @@ export class MailcowClient {
       disk: disk?.used_percent
         ? {
             device: string(disk.disk),
-            total: readable(string(disk.total)),
-            used: readable(string(disk.used)),
+            total: bytesOf(string(disk.total)),
+            used: bytesOf(string(disk.used)),
             percent: Number.parseInt(string(disk.used_percent), 10) || 0,
           }
         : null,
@@ -397,7 +389,7 @@ export class MailcowClient {
   }
 
   async domains(): Promise<MailDomain[]> {
-    return rows(await this.#call('get/domain/all')).map((entry) => ({
+    const domains = rows(await this.#call('get/domain/all')).map((entry): MailDomain => ({
       name: string(entry.domain_name).toLowerCase(),
       active: truthy(entry.active),
       mailboxes: number(entry.mboxes_in_domain),
@@ -412,8 +404,15 @@ export class MailcowClient {
       messages: number(entry.msgs_total),
       route: number(entry.relayhost) || null,
       backup: truthy(entry.backupmx),
-      dkim: null,
+      dkim: [],
     }))
+    const waiting = [...domains]
+    await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        for (let domain = waiting.pop(); domain; domain = waiting.pop()) domain.dkim = await this.#dkim(domain.name).catch(() => [])
+      }),
+    )
+    return domains
   }
 
   async routes(): Promise<MailRoute[]> {
@@ -443,14 +442,11 @@ export class MailcowClient {
     })
   }
 
-  async dkim(domain: string): Promise<MailDomain['dkim']> {
+  async #dkim(domain: string): Promise<DkimKey[]> {
     const body = (await this.#call(`get/dkim/${encodeURIComponent(domain)}`)) as Json
-    if (!body.pubkey) return null
-    return {
-      selector: string(body.dkim_selector) || 'dkim',
-      length: string(body.length),
-      record: string(body.dkim_txt).replace(/"\s*"/g, '').replace(/^"|"$/g, ''),
-    }
+    if (!body.pubkey) return []
+    const record = string(body.dkim_txt).replace(/"\s*"/g, '').replace(/^"|"$/g, '')
+    return [{ selector: string(body.dkim_selector) || 'dkim', length: string(body.length), record }]
   }
 
   async mailboxes(): Promise<Mailbox[]> {
@@ -559,7 +555,7 @@ export class MailcowClient {
   }
 
   addAlias(draft: AliasDraft): Promise<void> {
-    if (draft.target === 'forward' && draft.goto.includes(draft.address)) throw new InputError('Alias und Ziel sind dieselbe Adresse')
+    if (draft.target === 'forward' && draft.goto.includes(draft.address)) throw new InputError(m`Alias und Ziel sind dieselbe Adresse`)
     return this.#write('add/alias', { ...this.#aliasAttributes(draft), sogo_visible: '0', internal: '0', public_comment: '' })
   }
 
@@ -616,9 +612,9 @@ export class MailcowClient {
       timeout: 60_000,
       headers: { 'x-api-key': this.#settings.apiKey, accept: 'text/html' },
     })
-    if (response.status >= 400) throw new Error(`Mailcow antwortet auf den Test mit HTTP ${response.status}`)
+    if (response.status >= 400) throw new Problem(m`Mailcow antwortet auf den Test mit HTTP ${response.status}`)
     if (/<html|<!doctype/i.test(response.text))
-      throw new Error('Mailcow hat den Test nicht ausgeführt. Der API-Key braucht Lese-Schreib-Zugriff.')
+      throw new Problem(m`Mailcow hat den Test nicht ausgeführt. Der API-Key braucht Lese-Schreib-Zugriff.`)
     return readRelayTest(response.text)
   }
 
@@ -629,7 +625,7 @@ export class MailcowClient {
       await this.#write('add/dkim', { dkim_selector: selector, domains: domain, key_size: '2048' })
     } catch (error) {
       if (!before) throw error
-      throw new InputError(`Der alte Schlüssel ist gelöscht, der neue fehlt noch: ${(error as Error).message}. Versuche es noch einmal.`)
+      throw new InputError(m`Der alte Schlüssel ist gelöscht, der neue fehlt noch: ${(error as Error).message}. Versuche es noch einmal.`)
     }
     return selector
   }

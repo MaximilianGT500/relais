@@ -1,6 +1,7 @@
 import { ArrowRight } from 'lucide-react'
 import type { PlannedSet } from '@shared/records.ts'
 import { count, plural } from '../../lib/format.ts'
+import { t } from '../../lib/i18n.ts'
 import { cx } from '../../ui/cx.ts'
 
 const split = (value: string) => value.split(/(\s+|(?<=[;,]))/).filter((part) => part !== '')
@@ -31,7 +32,7 @@ export function Value({ text, other, tone }: { text: string; other?: string | un
 }
 
 const SIGNS = { old: '−', new: '+', same: '' }
-const NAMES = { old: 'Entfällt', new: 'Neu', same: 'Bleibt' }
+const NAMES = { old: t`Entfällt`, new: t`Neu`, same: t`Bleibt` }
 
 function Line({ tone, text, other }: { tone: 'old' | 'new' | 'same'; text: string; other?: string | undefined }) {
   return (
@@ -66,29 +67,29 @@ export function ValueDiff({ before, after, quiet = false }: { before: string[]; 
 }
 
 const UNITS: [size: number, one: string, many: string][] = [
-  [86_400, 'Tag', 'Tage'],
-  [3600, 'Std.', 'Std.'],
-  [60, 'Min.', 'Min.'],
+  [86_400, t`Tag`, t`Tage`],
+  [3600, t`Std.`, t`Std.`],
+  [60, t`Min.`, t`Min.`],
 ]
 
 export function ttlTitle(ttl: number | null): string {
-  if (ttl === null || ttl === 1) return 'Automatisch'
+  if (ttl === null || ttl === 1) return t`Automatisch`
   const unit = UNITS.find(([size]) => ttl >= size && ttl % size === 0)
-  return unit ? plural(ttl / unit[0], unit[1], unit[2]) : `${count(ttl)} Sek.`
+  return unit ? plural(ttl / unit[0], unit[1], unit[2]) : t`${count(ttl)} Sek.`
 }
 
 function Shift({ label, before, after }: { label: string; before: string; after: string }) {
   return (
     <span className="inline-flex items-center gap-1.5">
       {label} {before}
-      <ArrowRight size={12} aria-label="wird zu" />
+      <ArrowRight size={12} aria-label={t`wird zu`} />
       <span className="text-ink">{after}</span>
     </span>
   )
 }
 
 export function ChangeItem({ change }: { change: PlannedSet }) {
-  const kind = change.before.length === 0 ? 'Neu' : change.after.length === 0 ? 'Wird gelöscht' : 'Wird geändert'
+  const kind = change.before.length === 0 ? t`Neu` : change.after.length === 0 ? t`Wird gelöscht` : t`Wird geändert`
   const alive = change.before.length > 0 && change.after.length > 0
   const ttl = alive && change.ttl !== null && change.ttl !== change.ttlBefore
   const proxy = (change.proxied ?? false) !== (change.proxiedBefore ?? false) && change.after.length > 0
@@ -103,7 +104,7 @@ export function ChangeItem({ change }: { change: PlannedSet }) {
       {(ttl || proxy) && (
         <p className="mt-1.5 flex flex-wrap gap-x-5 pl-5 text-xs text-faint">
           {ttl && <Shift label="TTL" before={ttlTitle(change.ttlBefore)} after={ttlTitle(change.ttl)} />}
-          {proxy && <Shift label="Proxy" before={change.proxiedBefore ? 'an' : 'aus'} after={change.proxied ? 'an' : 'aus'} />}
+          {proxy && <Shift label={t`Proxy`} before={change.proxiedBefore ? t`an` : t`aus`} after={change.proxied ? t`an` : t`aus`} />}
         </p>
       )}
     </li>

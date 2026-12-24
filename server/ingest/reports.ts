@@ -1,3 +1,4 @@
+import { m } from '../../shared/speech.ts'
 import type { Context } from '../context.ts'
 import { shortHash } from '../lib/crypto.ts'
 import { classifyFailure } from '../parsers/failure.ts'
@@ -11,7 +12,7 @@ export async function storeReport(ctx: Context, parsed: ParsedReport): Promise<b
 
 async function storeDmarc(ctx: Context, report: Extract<ParsedReport, { kind: 'dmarc' }>['report']): Promise<boolean> {
   const hash = shortHash([report.org, report.reportId, report.domain, report.begin, report.end].join('|'))
-  if (ctx.db.get('SELECT 1 FROM dmarc_reports WHERE hash = ?', [hash])) return false
+  if (await ctx.db.get('SELECT 1 FROM dmarc_reports WHERE hash = ?', [hash])) return false
   const hosts = new Map<string, string | null>()
   const pending = [...new Set(report.rows.map((row) => row.ip))].slice(0, 400)
   await Promise.all(
@@ -27,43 +28,60 @@ async function storeDmarc(ctx: Context, report: Extract<ParsedReport, { kind: 'd
       }
     }),
   )
-  ctx.db.tx(() => {
-    const { id } = ctx.db.run(
-      'INSERT INTO dmarc_reports (hash, org, report_id, domain, begin_at, end_at, policy, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      [hash, report.org, report.reportId, report.domain, report.begin, report.end, JSON.stringify(report.policy), Date.now()],
+  await ctx.db.tx(async () => {
+    const id = await ctx.db.insert('dmarc_reports', {
+      hash,
+      org: report.org,
+      report_id: report.reportId,
+      domain: report.domain,
+      begin_at: report.begin,
+      end_at: report.end,
+      policy: JSON.stringify(report.policy),
+      received_at: Date.now(),
+    })
+    await ctx.db.insertMany(
+      'dmarc_rows',
+      [
+        'report',
+        'ip',
+        'n',
+        'disposition',
+        'dkim',
+        'spf',
+        'header_from',
+        'envelope_from',
+        'dkim_domain',
+        'dkim_selector',
+        'spf_domain',
+        'host',
+      ],
+      report.rows.map((row) => [
+        id,
+        row.ip,
+        row.count,
+        row.disposition,
+        row.dkim,
+        row.spf,
+        row.headerFrom,
+        row.envelopeFrom,
+        row.dkimDomain,
+        row.dkimSelector,
+        row.spfDomain,
+        hosts.get(row.ip) ?? null,
+      ]),
     )
-    for (const row of report.rows) {
-      ctx.db.run(
-        `INSERT INTO dmarc_rows (report, ip, n, disposition, dkim, spf, header_from, envelope_from, dkim_domain, dkim_selector, spf_domain, host)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          id,
-          row.ip,
-          row.count,
-          row.disposition,
-          row.dkim,
-          row.spf,
-          row.headerFrom,
-          row.envelopeFrom,
-          row.dkimDomain,
-          row.dkimSelector,
-          row.spfDomain,
-          hosts.get(row.ip) ?? null,
-        ],
-      )
-    }
   })
   return true
 }
 
-function storeTls(ctx: Context, report: Extract<ParsedReport, { kind: 'tls' }>['report']): boolean {
+async function storeTls(ctx: Context, report: Extract<ParsedReport, { kind: 'tls' }>['report']): Promise<boolean> {
   let added = false
-  ctx.db.tx(() => {
+  await ctx.db.tx(async () => {
     for (const policy of report.policies) {
       const hash = shortHash([report.org, report.reportId, policy.domain, policy.type].join('|'))
-      const result = ctx.db.run(
-        `INSERT OR IGNORE INTO tls_reports (hash, org, report_id, domain, begin_at, end_at, policy_type, success, failure, failures, received_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      const stored = await ctx.db.run(
+        `INSERT INTO tls_reports (hash, org, report_id, domain, begin_at, end_at, policy_type, success, failure, failures, received_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING`,
         [
           hash,
           report.org,
@@ -78,17 +96,17 @@ function storeTls(ctx: Context, report: Extract<ParsedReport, { kind: 'tls' }>['
           Date.now(),
         ],
       )
-      added ||= result.changes > 0
+      if (stored > 0) added = true
     }
   })
   return added
 }
 
-export function applyReturned(ctx: Context, mail: ReturnedMail): boolean {
+export async function applyReturned(ctx: Context, mail: ReturnedMail): Promise<boolean> {
   const { ledger, db } = ctx
   if (!mail.messageId || !mail.rcpt) return false
-  return ledger.batch(() => {
-    const row = db.get<DeliveryRow>(
+  return ledger.batch(async () => {
+    const row = await db.get<DeliveryRow>(
       `SELECT d.* FROM deliveries d JOIN messages m ON m.id = d.message
        WHERE m.message_id = ? AND (d.rcpt = ? OR d.orig_to = ?) AND d.direction IN ('out', 'forward') ORDER BY d.id DESC LIMIT 1`,
       [mail.messageId, mail.rcpt, mail.rcpt],
@@ -97,14 +115,14 @@ export function applyReturned(ctx: Context, mail: ReturnedMail): boolean {
     const at = Math.min(Math.max(mail.at ?? Date.now(), row.first_at), Date.now())
     if (mail.kind === 'complaint') {
       if (row.complaint_at !== null) return false
-      ledger.patchDelivery(row, { complaint_at: at })
-      ledger.addEvent(row.message, row.id, at, 'complaint', mail.diagnostic, { via: 'mailbox', remote: mail.remote })
+      await ledger.patchDelivery(row, { complaint_at: at })
+      await ledger.addEvent(row.message, row.id, at, 'complaint', mail.diagnostic, { via: 'mailbox', remote: mail.remote })
       return true
     }
     if (mail.kind === 'delay' || row.status === 'bounced' || row.status === 'expired') return false
-    const text = mail.diagnostic ?? mail.status ?? 'Unzustellbar'
+    const text = mail.diagnostic ?? mail.status ?? m`Unzustellbar`
     const failure = classifyFailure({ text, dsn: mail.status })
-    ledger.patchDelivery(row, {
+    await ledger.patchDelivery(row, {
       status: 'bounced',
       dsn: failure.dsn,
       code: failure.code,
@@ -114,8 +132,8 @@ export function applyReturned(ctx: Context, mail: ReturnedMail): boolean {
       provider: mail.remote ? detectProvider(mail.remote, domainOf(row.rcpt)) : row.provider,
       last_at: at,
     })
-    ledger.addEvent(row.message, row.id, at, 'bounced', text, { via: 'mailbox', remote: mail.remote, category: failure.category })
-    ledger.settle(row.message, at)
+    await ledger.addEvent(row.message, row.id, at, 'bounced', text, { via: 'mailbox', remote: mail.remote, category: failure.category })
+    await ledger.settle(row.message, at)
     return true
   })
 }

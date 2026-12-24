@@ -9,7 +9,8 @@ import {
 } from '@aws-sdk/client-route-53'
 import { DNS_PROVIDERS } from '../../../shared/dns.ts'
 import { fromZoneText, toZoneText, type PlannedSet } from '../../../shared/records.ts'
-import { describeAws } from '../../sources/ses.ts'
+import { m } from '../../../shared/speech.ts'
+import { describeAws } from '../../services/aws.ts'
 import { asciiName, matters, type DnsClient, type ZoneRef } from '../client.ts'
 import { zoneSet } from './rrsets.ts'
 
@@ -75,15 +76,19 @@ export class Route53Client implements DnsClient {
     return this.#guard(async () =>
       (await this.#native(zone)).map((set) => {
         const type = String(set.Type)
-        const special = set.AliasTarget ? 'Alias-Einträge' : set.SetIdentifier ? 'Einträge mit Routing-Regeln' : null
+        const special = set.AliasTarget
+          ? m`Alias-Einträge änderst du in der AWS-Konsole`
+          : set.SetIdentifier
+            ? m`Einträge mit Routing-Regeln änderst du in der AWS-Konsole`
+            : null
         return zoneSet(zone.name, DNS_PROVIDERS.route53.types, {
           name: asciiName(decode(set.Name ?? '')),
           type,
           ttl: set.TTL ?? null,
           values: set.AliasTarget
-            ? [`Alias auf ${asciiName(set.AliasTarget.DNSName ?? '')}`]
+            ? [`ALIAS ${asciiName(set.AliasTarget.DNSName ?? '')}`]
             : (set.ResourceRecords ?? []).map((record) => fromZoneText(type, record.Value ?? '')),
-          locked: special ? `${special} änderst du in der AWS-Konsole` : null,
+          locked: special,
         })
       }),
     )

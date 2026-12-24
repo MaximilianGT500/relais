@@ -1,4 +1,5 @@
 import { isIPv6 } from 'node:net'
+import { m, type Text } from '../../shared/speech.ts'
 import { inNetwork } from '../lib/net.ts'
 import type { MxRecord, NetworkTools } from '../sources/network.ts'
 
@@ -11,7 +12,7 @@ export interface SpfReport {
   lookups: number
   includes: string[]
   all: SpfResult | null
-  problems: string[]
+  problems: Text[]
   dead: string[]
 }
 
@@ -79,16 +80,16 @@ export class SpfChecker {
     const records = await this.#load(domain)
     const record = records[0] ?? null
     if (!record) return { record: null, records, result: 'none', lookups: 0, includes: [], all: null, problems: [], dead: [] }
-    const problems: string[] = []
+    const problems: Text[] = []
     const includes: string[] = []
     const dead: string[] = []
     const lookups = await this.#cost(domain, 0, includes, dead)
-    problems.push(...dead.map((target) => `Der Verweis auf ${target} führt ins Leere`))
+    problems.push(...dead.map((target) => m`Der Verweis auf ${target} führt ins Leere`))
     const terms = parseSpf(record)
     const all = await this.#closing(domain, 0)
-    if (terms.some((term) => term.name === 'ptr')) problems.push('Der Mechanismus „ptr“ ist veraltet und langsam')
-    if (records.length > 1) problems.push(`${records.length} SPF-Einträge gefunden, erlaubt ist nur einer`)
-    if (lookups > 10) problems.push(`${lookups} DNS-Abfragen nötig, erlaubt sind 10`)
+    if (terms.some((term) => term.name === 'ptr')) problems.push(m`Der Mechanismus „ptr“ ist veraltet und langsam`)
+    if (records.length > 1) problems.push(m`${records.length} SPF-Einträge gefunden, erlaubt ist nur einer`)
+    if (lookups > 10) problems.push(m`${lookups} DNS-Abfragen nötig, erlaubt sind 10`)
     const result = records.length > 1 || lookups > 10 ? 'permerror' : ip ? await this.#evaluate(domain, ip, 0) : 'none'
     return { record, records, result, lookups, includes, all, problems, dead }
   }

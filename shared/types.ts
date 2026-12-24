@@ -1,21 +1,23 @@
 import type { FailureCategory, FailureKind } from './failures.ts'
 import type { RecordEdit } from './records.ts'
+import type { ServiceType } from './services.ts'
+import { type Language, type Text } from './speech.ts'
 import type { Direction, ScanAction, Source, Status } from './status.ts'
 
 export type Range = '1h' | '6h' | '24h' | '7d' | '30d' | '90d' | '1y'
 
 export interface SourceStatus {
   id: string
-  title: string
-  group: 'mailcow' | 'rspamd' | 'ses' | 'dns' | 'services' | 'reports' | 'system'
+  title: Text
+  group: 'server' | 'rspamd' | 'sending' | 'dns' | 'services' | 'reports' | 'system'
   enabled: boolean
   running: boolean
   ok: boolean
   lastRunAt: number | null
   lastOkAt: number | null
-  lastError: string | null
+  lastError: Text | null
   lastErrorAt: number | null
-  note: string | null
+  note: Text | null
   durationMs: number | null
   nextAt: number | null
   failures: number
@@ -23,7 +25,8 @@ export interface SourceStatus {
 
 export interface SessionInfo {
   state: 'setup' | 'login' | 'ready'
-  user: { id: number; name: string; role: 'admin' | 'viewer'; totp: boolean } | null
+  user: { id: number; name: string; role: 'admin' | 'viewer'; totp: boolean; language: Language | null } | null
+  language: Language
   demo: boolean
   home: string | null
   version: string
@@ -74,7 +77,44 @@ export interface HostInfo {
   memory: number | null
   uptime: number | null
   architecture: string | null
-  disk: { device: string; total: string; used: string; percent: number } | null
+  disk: { device: string; total: number | null; used: number | null; percent: number } | null
+}
+
+export type MailServerKind = 'mailcow' | 'stalwart'
+
+export type MailFeature =
+  | 'aliases'
+  | 'bans'
+  | 'catch_all'
+  | 'comments'
+  | 'containers'
+  | 'dkim_replace'
+  | 'dkim_rotation'
+  | 'hold'
+  | 'host'
+  | 'limits'
+  | 'mailbox_details'
+  | 'mta_sts'
+  | 'protocols'
+  | 'quarantine'
+  | 'reports'
+  | 'route_switch'
+  | 'route_test'
+  | 'rspamd'
+  | 'tls_policy'
+
+export interface MailServerInfo {
+  kind: MailServerKind
+  title: string
+  configured: boolean
+  writable: boolean | null
+  features: readonly MailFeature[]
+}
+
+export interface DkimKey {
+  selector: string
+  length: string
+  record: string
 }
 
 export interface MailDomain {
@@ -92,7 +132,7 @@ export interface MailDomain {
   messages: number
   route: number | null
   backup: boolean
-  dkim: { selector: string; length: string; record: string } | null
+  dkim: DkimKey[]
 }
 
 export type MailProtocol = 'imap' | 'pop3' | 'smtp' | 'sieve' | 'eas' | 'dav'
@@ -176,49 +216,73 @@ export interface RspamdError {
   pid: number
 }
 
-export interface SesAccount {
-  region: string
-  production: boolean
-  sending: boolean
-  enforcement: string
-  max24h: number
-  sent24h: number
-  rate: number
-  suppressed: string[]
-  insights: boolean
+export interface ServiceAccount {
+  name: Text | null
+  plan: Text | null
+  state: 'active' | 'sandbox' | 'review' | 'paused'
+  quota: { used: number; limit: number | null; period: 'day' | 'rolling' | 'month'; resetAt: number | null } | null
+  rate: number | null
   bounceRate: number | null
   complaintRate: number | null
-  reputationAt: number | null
+  score: number | null
+  measuredAt: number | null
 }
 
-export interface SesPoint {
+export interface ServicePoint {
   ts: number
-  attempts: number
-  bounces: number
+  sent: number
+  bounced: number
   complaints: number
-  rejects: number
+  rejected: number
 }
 
-export interface SesIdentity {
-  name: string
+export type RecordRole = 'dkim' | 'spf' | 'dmarc' | 'return_path' | 'verify' | 'tracking' | 'mx'
+
+export interface ServiceRecord {
+  role: RecordRole
   type: string
-  sending: boolean
-  verified: boolean
-  status: string
-  dkim: { enabled: boolean; status: string; origin: string; length: string | null; tokens: string[]; zone: string }
-  mailFrom: { domain: string; status: string } | null
-  configurationSet: string | null
+  name: string
+  value: string
+  ok: boolean | null
 }
 
-export interface SesConfigurationSet {
+export interface ServiceDomain {
+  id: string
+  name: string
+  state: 'verified' | 'pending' | 'failed'
+  records: ServiceRecord[]
+  returnPath: string | null
+  score: number | null
+  detail: Text | null
+}
+
+export interface ServiceSuppressed {
+  id: string
+  address: string
+  reason: 'bounce' | 'complaint' | 'unsubscribe' | 'invalid' | 'block' | 'manual'
+  at: number | null
+  detail: string | null
+  scope: string | null
+}
+
+export interface ServiceSet {
   name: string
   destinations: { name: string; enabled: boolean; events: string[]; target: string }[]
 }
 
-export interface SesSuppressed {
-  address: string
-  reason: 'BOUNCE' | 'COMPLAINT'
-  at: number
+export interface ServiceItem {
+  id: number
+  type: ServiceType
+  name: string
+  enabled: boolean
+  config: Record<string, string | { set: boolean }>
+  intake: 'pull' | 'push' | 'queue' | 'none'
+  live: boolean
+  hook: string | null
+  lastOkAt: number | null
+  lastError: Text | null
+  lastErrorAt: number | null
+  lastEventAt: number | null
 }
 
 export type CheckState = 'ok' | 'warn' | 'fail' | 'info' | 'unknown'
@@ -236,12 +300,11 @@ export interface RecordCheck {
 }
 
 export interface DomainCheck {
-  id: 'mx' | 'spf' | 'dkim' | 'dmarc' | 'mail_from' | 'mta_sts' | 'tls_rpt' | 'dane' | 'bimi' | 'autoconfig' | 'address' | 'caa'
-  title: string
+  id: 'mx' | 'spf' | 'dkim' | 'dmarc' | 'service' | 'mta_sts' | 'tls_rpt' | 'dane' | 'bimi' | 'autoconfig' | 'address' | 'caa'
+  title: Text
   state: CheckState
-  summary: string
-  notes: string[]
-  record: string | null
+  summary: Text
+  notes: Text[]
   records: RecordCheck[]
   setup: 'dkim' | 'dkim_replace' | 'mta_sts' | null
 }
@@ -250,13 +313,14 @@ export interface DomainReport {
   domain: string
   at: number
   checks: DomainCheck[]
+  basis?: string
 }
 
 export interface ServerAddress {
   ip: string
   state: CheckState
   names: string[]
-  summary: string
+  summary: Text
 }
 
 export interface ServerReport {
@@ -279,7 +343,7 @@ export interface ListingResult {
   title: string
   state: 'clean' | 'listed' | 'refused' | 'error'
   code: string | null
-  reason: string | null
+  reason: Text | null
   url: string | null
 }
 
@@ -298,7 +362,7 @@ export interface ListingHistory {
   target: string
   list: string
   code: string
-  reason: string | null
+  reason: Text | null
   firstAt: number
   lastAt: number
   clearedAt: number | null
@@ -312,19 +376,19 @@ export interface Certificate {
   validTo: number
   fingerprint: string
   trusted: boolean
-  problem: string | null
+  problem: Text | null
 }
 
 export interface ProbeResult {
   id: string
-  title: string
+  title: Text
   host: string
   port: number
   at: number
   ok: boolean
   latency: number | null
   banner: string | null
-  error: string | null
+  error: Text | null
   tls: { protocol: string; cipher: string; certificate: Certificate } | null
 }
 
@@ -336,7 +400,7 @@ export interface RoundtripRun {
   spf: string | null
   dkim: string | null
   dmarc: string | null
-  error: string | null
+  error: Text | null
 }
 
 export interface Point {
@@ -368,7 +432,7 @@ export interface DeliveryItem {
   score: number | null
   action: ScanAction | null
   size: number | null
-  viaSes: boolean
+  via: ServiceType | null
   complaintAt: number | null
   openedAt: number | null
   ackAt: number | null
@@ -387,7 +451,8 @@ export interface MessageDetail {
   direction: Direction
   status: Status
   qid: string | null
-  sesId: string | null
+  via: ServiceType | null
+  remoteId: string | null
   messageId: string | null
   sender: string | null
   fromHeader: string | null
@@ -449,8 +514,8 @@ export interface Totals {
 
 export interface Lead {
   tone: 'ok' | 'wait' | 'fail'
-  headline: string
-  detail: string
+  headline: Text
+  detail: Text
 }
 
 export interface FlowLink {
@@ -481,6 +546,7 @@ export interface OverviewData {
   totals: Totals
   previous: Totals
   series: Point[]
+  ways: Point[]
   flow: FlowLink[]
   providers: ProviderStat[]
   failures: CategoryStat[]
@@ -489,7 +555,7 @@ export interface OverviewData {
   queue: { total: number; oldest: number | null } | null
   lastMessageAt: number | null
   incidents: IncidentItem[]
-  sources: { mailcow: boolean; rspamd: boolean; ses: boolean }
+  sources: { server: MailServerInfo; rspamd: boolean; sending: { id: number; type: ServiceType; name: string }[] }
 }
 
 export type Severity = 'critical' | 'warning' | 'info'
@@ -499,8 +565,8 @@ export interface IncidentItem {
   rule: string
   subject: string
   severity: Severity
-  title: string
-  detail: string
+  title: Text
+  detail: Text
   link: string | null
   openedAt: number
   updatedAt: number
@@ -511,8 +577,8 @@ export interface IncidentItem {
 
 export interface RuleField {
   key: string
-  label: string
-  unit: string
+  label: Text
+  unit: Text
   min: number
   max: number
   step: number
@@ -520,9 +586,9 @@ export interface RuleField {
 
 export interface RuleItem {
   type: string
-  group: string
-  title: string
-  description: string
+  group: Text
+  title: Text
+  description: Text
   fields: RuleField[]
   enabled: boolean
   severity: Severity
@@ -536,7 +602,7 @@ export type ChannelType = 'discord' | 'telegram' | 'ntfy' | 'slack' | 'webhook' 
 
 export interface ChannelField {
   key: string
-  label: string
+  label: Text
   placeholder: string
   secret: boolean
   optional: boolean
@@ -550,7 +616,7 @@ export interface ChannelItem {
   digest: boolean
   config: Record<string, string | { set: boolean }>
   lastOkAt: number | null
-  lastError: string | null
+  lastError: Text | null
   lastErrorAt: number | null
 }
 
@@ -616,8 +682,8 @@ export interface AuditItem {
   id: number
   at: number
   actor: string
-  action: string
-  detail: string
+  action: Text
+  detail: Text
   ip: string | null
 }
 

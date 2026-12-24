@@ -46,6 +46,40 @@ jobs:
       - name: Oberfläche bauen
         run: npm run build
 
+  postgres:
+    name: Tests mit PostgreSQL ${{ matrix.postgres }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [16, 19]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}-alpine
+        env:
+          POSTGRES_USER: relais
+          POSTGRES_PASSWORD: relais
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U relais" --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - name: Code holen
+        uses: actions/checkout@v7
+
+      - name: Node.js einrichten
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Abhängigkeiten installieren
+        run: npm ci --no-audit --no-fund
+
+      - name: Tests
+        env:
+          TEST_DATABASE_URL: postgres://relais:relais@127.0.0.1:5432/postgres
+        run: npm test
+
   skripte:
     name: Skripte und Compose
     runs-on: ubuntu-latest
@@ -56,15 +90,17 @@ jobs:
       - name: Skripte prüfen
         run: |
           shellcheck install.sh docker/relais docker/relais-host
-          bash install.sh --help
+          bash install.sh --lang de --help
+          bash install.sh --lang en --help
           sudo bash install.sh --check --yes
 
       - name: Compose-Dateien prüfen
         run: |
           docker compose config --quiet
-          COMPOSE_PROFILES=caddy DOMAIN=relais.example.com docker compose config --quiet
+          COMPOSE_PROFILES=caddy,postgres DOMAIN=relais.example.com POSTGRES_PASSWORD=relais docker compose config --quiet
           docker compose -f compose.yaml -f docker/mailcow.yml config --quiet
           docker compose --env-file .env.example config --quiet
+          docker compose --env-file .env.en.example config --quiet
 
   demo:
     name: Demo für den Browser

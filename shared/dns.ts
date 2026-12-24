@@ -1,4 +1,5 @@
 import type { PlannedSet, ZoneSet } from './records.ts'
+import { m, type Text } from './speech.ts'
 
 export type DnsProviderId =
   | 'cloudflare'
@@ -18,7 +19,7 @@ export type DnsProviderId =
 
 export interface DnsField {
   key: string
-  label: string
+  label: Text
   secret: boolean
   optional: boolean
   placeholder: string
@@ -26,9 +27,9 @@ export interface DnsField {
 
 export interface DnsProviderInfo {
   title: string
-  note: string
+  note: Text
   fields: DnsField[]
-  steps: string[]
+  steps: Text[]
   url: string | null
   minTtl: number
   ttl: boolean
@@ -37,7 +38,7 @@ export interface DnsProviderInfo {
   types: string[]
 }
 
-const field = (key: string, label: string, extra: Partial<DnsField> = {}): DnsField => ({
+const field = (key: string, label: Text, extra: Partial<DnsField> = {}): DnsField => ({
   key,
   label,
   secret: false,
@@ -45,7 +46,7 @@ const field = (key: string, label: string, extra: Partial<DnsField> = {}): DnsFi
   placeholder: '',
   ...extra,
 })
-const secret = (key: string, label: string, placeholder = '') => field(key, label, { secret: true, placeholder })
+const secret = (key: string, label: Text, placeholder = '') => field(key, label, { secret: true, placeholder })
 
 const COMMON = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'SRV', 'CAA', 'NS']
 const FULL = [...COMMON, 'TLSA']
@@ -55,11 +56,11 @@ export const DNS_PROVIDERS: Record<DnsProviderId, DnsProviderInfo> = {
   cloudflare: {
     ...base,
     title: 'Cloudflare',
-    fields: [secret('token', 'API-Token')],
+    fields: [secret('token', m`API-Token`)],
     steps: [
-      'Öffne in Cloudflare „My Profile“, „API Tokens“ und erstelle einen Token mit der Vorlage „Edit zone DNS“.',
-      'Ergänze die Berechtigung „Zone, Zone, Read“, damit Relais deine Zonen findet.',
-      'Wähle unter „Zone Resources“ nur die Domains aus, die Relais verwalten soll.',
+      m`Öffne in Cloudflare „My Profile“, „API Tokens“ und erstelle einen Token mit der Vorlage „Edit zone DNS“.`,
+      m`Ergänze die Berechtigung „Zone, Zone, Read“, damit Relais deine Zonen findet.`,
+      m`Wähle unter „Zone Resources“ nur die Domains aus, die Relais verwalten soll.`,
     ],
     url: 'https://dash.cloudflare.com/profile/api-tokens',
     minTtl: 60,
@@ -69,12 +70,12 @@ export const DNS_PROVIDERS: Record<DnsProviderId, DnsProviderInfo> = {
   hetzner: {
     ...base,
     title: 'Hetzner',
-    note: 'DNS in der Hetzner Console',
-    fields: [secret('token', 'API-Token')],
+    note: m`DNS in der Hetzner Console`,
+    fields: [secret('token', m`API-Token`)],
     steps: [
-      'Öffne in der Hetzner Console das Projekt, in dem deine DNS-Zonen liegen.',
-      'Erstelle unter „Sicherheit“, „API-Tokens“ einen Token mit den Rechten „Lesen & Schreiben“.',
-      'Zonen aus der alten DNS Console musst du vorher in die Hetzner Console umziehen.',
+      m`Öffne in der Hetzner Console das Projekt, in dem deine DNS-Zonen liegen.`,
+      m`Erstelle unter „Sicherheit“, „API-Tokens“ einen Token mit den Rechten „Lesen & Schreiben“.`,
+      m`Zonen aus der alten DNS Console musst du vorher in die Hetzner Console umziehen.`,
     ],
     url: 'https://console.hetzner.com/',
     minTtl: 60,
@@ -82,11 +83,11 @@ export const DNS_PROVIDERS: Record<DnsProviderId, DnsProviderInfo> = {
   ionos: {
     ...base,
     title: 'IONOS',
-    note: 'Domains und Webhosting, nicht IONOS Cloud',
-    fields: [secret('key', 'API-Schlüssel', 'Präfix.Geheimnis')],
+    note: m`Domains und Webhosting, nicht IONOS Cloud`,
+    fields: [secret('key', m`API-Schlüssel`, m`Präfix.Geheimnis`)],
     steps: [
-      'Melde dich im Entwicklerportal von IONOS an und erstelle einen Schlüssel.',
-      'Setze Präfix und Geheimnis mit einem Punkt dazwischen zusammen.',
+      m`Melde dich im Entwicklerportal von IONOS an und erstelle einen Schlüssel.`,
+      m`Setze Präfix und Geheimnis mit einem Punkt dazwischen zusammen.`,
     ],
     url: 'https://developer.hosting.ionos.de/keys',
     minTtl: 60,
@@ -96,19 +97,19 @@ export const DNS_PROVIDERS: Record<DnsProviderId, DnsProviderInfo> = {
     ...base,
     title: 'netcup',
     note: 'CloudDNS',
-    fields: [secret('key', 'API-Schlüssel')],
+    fields: [secret('key', m`API-Schlüssel`)],
     steps: [
-      'Erstelle im Customer Control Panel unter „Stammdaten“, „API“ einen Schlüssel für die netcup-API.',
-      'Das gilt für Domains, die schon auf CloudDNS umgestellt sind. Für andere nimmst du „netcup CCP“.',
+      m`Erstelle im Customer Control Panel unter „Stammdaten“, „API“ einen Schlüssel für die netcup-API.`,
+      m`Das gilt für Domains, die schon auf CloudDNS umgestellt sind. Für andere nimmst du „netcup CCP“.`,
     ],
     url: 'https://www.customercontrolpanel.de/',
   },
   netcup_ccp: {
     ...base,
     title: 'netcup CCP',
-    note: 'Ältere Schnittstelle, ohne eigene TTL je Eintrag',
-    fields: [field('customer', 'Kundennummer', { placeholder: '123456' }), secret('key', 'API-Key'), secret('password', 'API-Passwort')],
-    steps: ['Erstelle im Customer Control Panel unter „Stammdaten“, „API“ einen API-Key und ein API-Passwort.'],
+    note: m`Ältere Schnittstelle, ohne eigene TTL je Eintrag`,
+    fields: [field('customer', m`Kundennummer`, { placeholder: '123456' }), secret('key', m`API-Key`), secret('password', m`API-Passwort`)],
+    steps: [m`Erstelle im Customer Control Panel unter „Stammdaten“, „API“ einen API-Key und ein API-Passwort.`],
     url: 'https://www.customercontrolpanel.de/',
     ttl: false,
     types: FULL.filter((type) => type !== 'NS'),
@@ -117,23 +118,23 @@ export const DNS_PROVIDERS: Record<DnsProviderId, DnsProviderInfo> = {
     ...base,
     title: 'INWX',
     fields: [
-      field('user', 'Benutzer'),
-      secret('password', 'Passwort'),
-      field('totp', 'Geheimer Schlüssel für zwei Faktoren', { secret: true, optional: true }),
+      field('user', m`Benutzer`),
+      secret('password', m`Passwort`),
+      field('totp', m`Geheimer Schlüssel für zwei Faktoren`, { secret: true, optional: true }),
     ],
     steps: [
-      'Lege am besten einen Unterbenutzer nur für die Nameserver-Verwaltung an.',
-      'Ist die Zwei-Faktor-Anmeldung an, brauchst du den geheimen Schlüssel aus der Einrichtung, nicht den sechsstelligen Code.',
+      m`Lege am besten einen Unterbenutzer nur für die Nameserver-Verwaltung an.`,
+      m`Ist die Zwei-Faktor-Anmeldung an, brauchst du den geheimen Schlüssel aus der Einrichtung, nicht den sechsstelligen Code.`,
     ],
     url: 'https://www.inwx.de/de/customer',
   },
   route53: {
     ...base,
     title: 'Amazon Route 53',
-    fields: [field('id', 'Zugangsschlüssel', { placeholder: 'AKIA…' }), secret('secret', 'Geheimer Schlüssel')],
+    fields: [field('id', m`Zugangsschlüssel`, { placeholder: 'AKIA…' }), secret('secret', m`Geheimer Schlüssel`)],
     steps: [
-      'Der IAM-Benutzer braucht route53:ListHostedZones, route53:ListResourceRecordSets und route53:ChangeResourceRecordSets.',
-      'Du kannst denselben Benutzer wie für Amazon SES nehmen, wenn du ihm diese Rechte dazugibst.',
+      m`Der IAM-Benutzer braucht route53:ListHostedZones, route53:ListResourceRecordSets und route53:ChangeResourceRecordSets.`,
+      m`Du kannst denselben Benutzer wie für Amazon SES nehmen, wenn du ihm diese Rechte dazugibst.`,
     ],
     url: 'https://console.aws.amazon.com/iam/',
     minTtl: 60,
@@ -141,16 +142,16 @@ export const DNS_PROVIDERS: Record<DnsProviderId, DnsProviderInfo> = {
   desec: {
     ...base,
     title: 'deSEC',
-    fields: [secret('token', 'Token')],
-    steps: ['Erstelle bei deSEC unter „Token Management“ einen Token. Beschränke ihn am besten auf deine Domains.'],
+    fields: [secret('token', m`Token`)],
+    steps: [m`Erstelle bei deSEC unter „Token Management“ einen Token. Beschränke ihn am besten auf deine Domains.`],
     url: 'https://desec.io/tokens',
     minTtl: 3600,
   },
   digitalocean: {
     ...base,
     title: 'DigitalOcean',
-    fields: [secret('token', 'API-Token', 'dop_v1_…')],
-    steps: ['Erstelle unter „API“, „Tokens“ einen Token mit den Rechten „domain: read, create, update, delete“.'],
+    fields: [secret('token', m`API-Token`, 'dop_v1_…')],
+    steps: [m`Erstelle unter „API“, „Tokens“ einen Token mit den Rechten „domain: read, create, update, delete“.`],
     url: 'https://cloud.digitalocean.com/account/api/tokens',
     minTtl: 30,
     types: COMMON,
@@ -158,21 +159,23 @@ export const DNS_PROVIDERS: Record<DnsProviderId, DnsProviderInfo> = {
   gandi: {
     ...base,
     title: 'Gandi',
-    fields: [secret('token', 'Persönlicher Zugangstoken')],
-    steps: ['Erstelle in der Verwaltung deiner Organisation einen Token mit dem Recht, technische Einstellungen von Domains zu verwalten.'],
+    fields: [secret('token', m`Persönlicher Zugangstoken`)],
+    steps: [
+      m`Erstelle in der Verwaltung deiner Organisation einen Token mit dem Recht, technische Einstellungen von Domains zu verwalten.`,
+    ],
     url: 'https://admin.gandi.net/organizations/account/pat',
   },
   ovh: {
     ...base,
     title: 'OVHcloud',
     fields: [
-      field('app', 'Anwendungsschlüssel'),
-      secret('secret', 'Anwendungsgeheimnis'),
-      secret('consumer', 'Verbraucherschlüssel'),
-      field('region', 'Region', { optional: true, placeholder: 'eu, ca oder us' }),
+      field('app', m`Anwendungsschlüssel`),
+      secret('secret', m`Anwendungsgeheimnis`),
+      secret('consumer', m`Verbraucherschlüssel`),
+      field('region', m`Region`, { optional: true, placeholder: m`eu, ca oder us` }),
     ],
     steps: [
-      'Erstelle auf der Token-Seite von OVHcloud einen Zugang ohne Ablaufdatum.',
+      m`Erstelle auf der Token-Seite von OVHcloud einen Zugang ohne Ablaufdatum.`,
       'Trage bei den Rechten GET, POST, PUT und DELETE jeweils mit dem Pfad /domain/zone/* ein.',
     ],
     url: 'https://eu.api.ovh.com/createToken/',
@@ -181,31 +184,31 @@ export const DNS_PROVIDERS: Record<DnsProviderId, DnsProviderInfo> = {
   porkbun: {
     ...base,
     title: 'Porkbun',
-    fields: [field('key', 'API-Schlüssel', { placeholder: 'pk1_…' }), secret('secret', 'Geheimer Schlüssel', 'sk1_…')],
-    steps: ['Erstelle unter „API Access“ ein Schlüsselpaar.', 'Schalte bei jeder Domain in den Details „API Access“ ein.'],
+    fields: [field('key', m`API-Schlüssel`, { placeholder: 'pk1_…' }), secret('secret', m`Geheimer Schlüssel`, 'sk1_…')],
+    steps: [m`Erstelle unter „API Access“ ein Schlüsselpaar.`, m`Schalte bei jeder Domain in den Details „API Access“ ein.`],
     url: 'https://porkbun.com/account/api',
     minTtl: 600,
   },
   united_domains: {
     ...base,
     title: 'United Domains',
-    fields: [secret('key', 'API-Schlüssel', 'Präfix.Geheimnis')],
-    steps: ['Erstelle im Kundenbereich einen Schlüssel für die DNS-API und setze Präfix und Geheimnis mit einem Punkt zusammen.'],
+    fields: [secret('key', m`API-Schlüssel`, m`Präfix.Geheimnis`)],
+    steps: [m`Erstelle im Kundenbereich einen Schlüssel für die DNS-API und setze Präfix und Geheimnis mit einem Punkt zusammen.`],
     url: 'https://www.united-domains.de/dns-apidoc/',
     types: COMMON,
   },
   powerdns: {
     ...base,
     title: 'PowerDNS',
-    note: 'Eigener Nameserver',
+    note: m`Eigener Nameserver`,
     fields: [
-      field('url', 'Adresse der API', { placeholder: 'http://ns1.example.com:8081' }),
-      secret('key', 'API-Schlüssel'),
-      field('server', 'Server-ID', { optional: true, placeholder: 'localhost' }),
+      field('url', m`Adresse der API`, { placeholder: 'http://ns1.example.com:8081' }),
+      secret('key', m`API-Schlüssel`),
+      field('server', m`Server-ID`, { optional: true, placeholder: 'localhost' }),
     ],
     steps: [
-      'Schalte in der pdns.conf „api=yes“ und „webserver=yes“ ein und setze „api-key“.',
-      'Erlaube die Adresse von Relais mit „webserver-allow-from“.',
+      m`Schalte in der pdns.conf „api=yes“ und „webserver=yes“ ein und setze „api-key“.`,
+      m`Erlaube die Adresse von Relais mit „webserver-allow-from“.`,
     ],
     url: null,
     minTtl: 0,
@@ -256,7 +259,7 @@ export interface DnsAccount {
   config: Record<string, string | { set: boolean }>
   zones: string[]
   lastOkAt: number | null
-  lastError: string | null
+  lastError: Text | null
   lastErrorAt: number | null
 }
 
@@ -302,7 +305,7 @@ export interface SpreadAnswer {
   title: string
   kind: 'authority' | 'public'
   values: string[] | null
-  error: string | null
+  error: Text | null
 }
 
 export interface DnsOverview {

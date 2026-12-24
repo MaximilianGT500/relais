@@ -4,7 +4,8 @@ import type { EditPreview } from '@shared/dns.ts'
 import type { RecordEdit } from '@shared/records.ts'
 import type { DomainCheck, RecordCheck, RecordState } from '@shared/types.ts'
 import { ApiError, send, useSend } from '../../lib/api.ts'
-import { plural } from '../../lib/format.ts'
+import { list, plural } from '../../lib/format.ts'
+import { say, t } from '../../lib/i18n.ts'
 import { Button, Checkbox, Spinner } from '../../ui/controls.tsx'
 import { CheckMark } from '../../ui/marks.tsx'
 import { Dialog, notify } from '../../ui/overlay.tsx'
@@ -50,8 +51,8 @@ export function Preview({
       onSuccess: (result) => {
         const places = [...new Set(previews.filter((preview) => preview.changes.length > 0).map((preview) => preview.account.name))]
         notify(
-          `${plural(result.changes, 'Eintrag', 'Einträge')} gespeichert`,
-          `Bei ${places.join(' und ')}. Den alten Stand findest du im Verlauf.`,
+          plural(result.changes, t`DNS-Eintrag gespeichert`, t`DNS-Einträge gespeichert`),
+          t`Bei ${list(places)}. Den alten Stand findest du im Verlauf.`,
         )
         onDone()
       },
@@ -67,7 +68,7 @@ export function Preview({
     return (
       <p className="flex items-center gap-3 py-6 text-sm text-faint" role="status">
         <Spinner />
-        Vergleiche mit der Zone beim Anbieter
+        {t`Vergleiche mit der Zone beim Anbieter`}
       </p>
     )
   if (!previews)
@@ -77,12 +78,8 @@ export function Preview({
           {loaded.error?.message}
         </p>
         <div className="mt-6 flex justify-end gap-2">
-          <Button look="quiet" onClick={onBack}>
-            Zurück
-          </Button>
-          <Button onClick={() => void loaded.refetch()} busy={loaded.isFetching}>
-            Erneut laden
-          </Button>
+          <Button look="quiet" onClick={onBack}>{t`Zurück`}</Button>
+          <Button onClick={() => void loaded.refetch()} busy={loaded.isFetching}>{t`Erneut laden`}</Button>
         </div>
       </>
     )
@@ -90,22 +87,18 @@ export function Preview({
   return (
     <>
       {changes.length === 0 ? (
-        <p className="text-soft">
-          In der Zone steht schon alles so. Bis alle Nameserver den neuen Stand liefern, kann es ein paar Minuten dauern.
-        </p>
+        <p className="text-soft">{t`In der Zone steht schon alles so. Bis alle Nameserver den neuen Stand liefern, kann es ein paar Minuten dauern.`}</p>
       ) : (
         <div className="grid gap-6">
           {previews
             .filter((preview) => preview.changes.length > 0)
             .map((preview) => (
               <section key={`${preview.account.id} ${preview.zone}`}>
-                <h3 className="mb-2 text-sm text-faint">
-                  Zone {preview.zone} bei {preview.account.name}
-                </h3>
+                <h3 className="mb-2 text-sm text-faint">{t`Zone ${preview.zone} bei ${preview.account.name}`}</h3>
                 {!preview.delegated && (
                   <p className="mb-3 flex items-start gap-2 text-sm text-wait">
                     <CheckMark state="warn" className="mt-1" />
-                    Diese Domain nutzt andere Nameserver. Die Änderung wirkt erst, wenn sie zu {preview.account.name} umgezogen ist.
+                    {t`Diese Domain nutzt andere Nameserver. Die Änderung wirkt erst, wenn sie zu ${preview.account.name} umgezogen ist.`}
                   </p>
                 )}
                 <ul className="border-b border-line">
@@ -125,13 +118,9 @@ export function Preview({
       )}
       <div className="mt-6 flex justify-end gap-2">
         <Button look="quiet" onClick={onBack}>
-          {changes.length === 0 ? 'Schließen' : 'Zurück'}
+          {changes.length === 0 ? t`Schließen` : t`Zurück`}
         </Button>
-        {changes.length > 0 && (
-          <Button look="solid" busy={apply.isPending} onClick={run}>
-            Bei {names.join(' und ')} speichern
-          </Button>
-        )}
+        {changes.length > 0 && <Button look="solid" busy={apply.isPending} onClick={run}>{t`Bei ${list(names)} speichern`}</Button>}
       </div>
     </>
   )
@@ -160,7 +149,7 @@ export interface Repair {
   record: RecordCheck
 }
 
-const WHY: Record<RecordState, string> = { ok: '', missing: 'fehlt', wrong: 'stimmt nicht', advice: 'Empfehlung' }
+const WHY: Record<RecordState, string> = { ok: '', missing: t`fehlt`, wrong: t`stimmt nicht`, advice: t`Empfehlung` }
 const keyOf = ({ check, record }: Repair) => `${check.id} ${record.type} ${record.name}`
 
 function RepairForm({ repairs, elsewhere, onClose }: { repairs: Repair[]; elsewhere: string[]; onClose: () => void }) {
@@ -174,7 +163,7 @@ function RepairForm({ repairs, elsewhere, onClose }: { repairs: Repair[]; elsewh
         {repairs.map((repair) => {
           const key = keyOf(repair)
           const { check, record } = repair
-          const title = checkInfo(check.id)?.title ?? check.title
+          const title = checkInfo(check.id)?.title ?? say(check.title)
           return (
             <li key={key} className="border-t border-line">
               <label className="grid cursor-pointer grid-cols-[16px_minmax(0,1fr)] gap-x-3 py-3">
@@ -192,13 +181,13 @@ function RepairForm({ repairs, elsewhere, onClose }: { repairs: Repair[]; elsewh
                 </span>
                 <span className="min-w-0">
                   <span className="flex flex-wrap items-baseline gap-x-3 text-sm">
-                    <span className="font-medium">{title}</span>
+                    <span className="font-medium">{say(title)}</span>
                     <span className={record.state === 'advice' ? 'text-faint' : 'text-soft'}>{WHY[record.state]}</span>
                   </span>
                   <span className="mt-0.5 block font-mono text-xs leading-5 break-all text-faint">
                     {record.type} {record.name}
                   </span>
-                  <span className="block truncate font-mono text-xs leading-5 text-soft">{record.want ?? 'Alten Eintrag entfernen'}</span>
+                  <span className="block truncate font-mono text-xs leading-5 text-soft">{record.want ?? t`Alten Eintrag entfernen`}</span>
                 </span>
               </label>
             </li>
@@ -206,17 +195,15 @@ function RepairForm({ repairs, elsewhere, onClose }: { repairs: Repair[]; elsewh
         })}
       </ul>
       {elsewhere.length > 0 && (
-        <p className="mt-4 text-sm text-soft">
-          Diese Einträge liegen bei einem Anbieter, der nicht verbunden ist: {elsewhere.join(', ')}. Trage sie dort selbst ein.
-        </p>
+        <p className="mt-4 text-sm text-soft">{t`Diese Einträge liegen bei einem Anbieter, der nicht verbunden ist: ${elsewhere.join(', ')}. Trage sie dort selbst ein.`}</p>
       )}
       <div className="mt-6 flex justify-end gap-2">
-        <Button look="quiet" onClick={onClose}>
-          Abbrechen
-        </Button>
-        <Button look="solid" disabled={picked.length === 0} onClick={() => setEdits(picked.flatMap(({ record }) => record.edits))}>
-          Änderungen ansehen
-        </Button>
+        <Button look="quiet" onClick={onClose}>{t`Abbrechen`}</Button>
+        <Button
+          look="solid"
+          disabled={picked.length === 0}
+          onClick={() => setEdits(picked.flatMap(({ record }) => record.edits))}
+        >{t`Änderungen ansehen`}</Button>
       </div>
     </>
   )
@@ -234,7 +221,7 @@ export function RepairDialog({
   onClose: () => void
 }) {
   return (
-    <Dialog open={open} onClose={onClose} title="Einträge korrigieren" width="max-w-2xl">
+    <Dialog open={open} onClose={onClose} title={t`Einträge korrigieren`} width="max-w-2xl">
       {open && <RepairForm repairs={repairs} elsewhere={elsewhere} onClose={onClose} />}
     </Dialog>
   )

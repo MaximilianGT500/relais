@@ -6,8 +6,8 @@ import type { DomainCheck, MailAlias, Mailbox, MailRoute } from '../shared/types
 import { cloudflareApi, hetznerApi, ZoneStore } from '../server/demo/dns.ts'
 import { createKey, DemoMailcow } from '../server/demo/mailcow.ts'
 import type { DemoMailbox } from '../server/demo/world.ts'
-import { checkDomains } from '../server/sources/jobs-checks.ts'
-import { refreshDirectory } from '../server/sources/jobs-mailcow.ts'
+import { checkDomains, waitingDomains } from '../server/sources/jobs-checks.ts'
+import { refreshDirectory } from '../server/mail/directory.ts'
 import { DnsProblem, type NetworkTools, type RecordMap, type RecordType } from '../server/sources/network.ts'
 import { serveFake } from './fakes/dns.ts'
 import { Browser, FakeNetwork, openRelais, PASSWORD } from './helpers.ts'
@@ -35,7 +35,7 @@ class ZoneNetwork extends FakeNetwork implements NetworkTools {
     return super.lookup(type, name)
   }
 
-  override ask<T extends RecordType>(server: string, type: T, name: string): Promise<RecordMap[T][]> {
+  override async ask<T extends RecordType>(server: string, type: T, name: string): Promise<RecordMap[T][]> {
     if (server === '192.0.2.99') return Promise.reject(new DnsProblem('ETIMEOUT'))
     for (const store of this.#stores) {
       const found = store.answers(type, name)
@@ -100,11 +100,11 @@ async function start(t: TestContext) {
   const { url, close } = await serveFake(root)
   t.after(close)
   const network = new ZoneNetwork([moved, cloudflare, hetzner])
-  const relais = openRelais({}, network)
+  const relais = await openRelais({}, network)
   t.after(() => relais.close())
   const { ctx } = relais
-  ctx.settings.update('mailcow', { url, apiKey: 'schluessel' })
-  ctx.settings.update('checks', { hostname: HOSTNAME })
+  await ctx.settings.update('mailcow', { url, apiKey: 'schluessel' })
+  await ctx.settings.update('checks', { hostname: HOSTNAME })
   const admin = new Browser(relais)
   await admin.ask('POST', '/api/setup', { code: relais.setupCode, name: 'Emi', password: PASSWORD })
   await refreshDirectory(ctx)
@@ -147,7 +147,7 @@ test('DNS-Anbieter: Zugangsdaten werden geprüft, verschlüsselt und nie ausgege
       ['Mein Hetzner', { token: { set: true } }, ['example.org']],
     ],
   )
-  const stored = ctx.db.value<string>('SELECT config FROM dns_accounts WHERE id = 1')!
+  const stored = (await ctx.db.value<string>('SELECT config FROM dns_accounts WHERE id = 1'))!
   assert.ok(!stored.includes('cf"'))
   const renamed = await admin.ask('PUT', '/api/dns/accounts/2', { provider: 'hetzner', name: 'Hetzner', config: { token: '' } })
   assert.equal(renamed.status, 200)
@@ -265,6 +265,63 @@ test('gespeicherte, aber noch nicht sichtbare Änderungen gelten als unterwegs',
   assert.equal(moved.zones.length, 1)
 })
 
+test('beobachtete Änderungen: neu geprüfte Einträge zählen nicht, geänderte und gelöschte schon', async (t) => {
+  const setup = await start(t)
+  const { ctx, cloudflare } = setup
+  const changes = async () => {
+    const rows = await ctx.db.all<{ record: string; before: string | null; after: string | null }>(
+      "SELECT record, before, after FROM domain_changes WHERE domain = 'example.com' ORDER BY id",
+    )
+    await ctx.db.run('DELETE FROM domain_changes')
+    return rows.map((row) => ({ ...row }))
+  }
+  const { records } = cloudflare.zones[0]!
+  const put = (name: string, value: string) => {
+    const place = records.find((record) => record.name === name && record.type === 'TXT' && record.value.startsWith(value.slice(0, 6)))
+    if (place) place.value = value
+    else records.push({ ...records[2]!, id: `neu-${records.length}`, name, type: 'TXT', value })
+  }
+  const old = createKey(2048).record
+  put('eins._domainkey.example.com', old)
+  await ctx.settings.update('checks', { selectors: { 'example.com': ['eins'] } })
+  await setup.connect()
+  assert.deepEqual(await changes(), [])
+
+  put('zwei._domainkey.example.com', createKey(2048).record)
+  await ctx.settings.update('checks', { selectors: { 'example.com': ['eins', 'zwei'] } })
+  await checkDomains(ctx)
+  assert.deepEqual(await changes(), [])
+
+  const next = createKey(2048).record
+  put('eins._domainkey.example.com', next)
+  put('example.com', 'v=spf1 mx a -all')
+  put('_dmarc.example.com', 'v=DMARC1; p=reject')
+  await checkDomains(ctx)
+  assert.deepEqual(await changes(), [
+    { record: 'SPF', before: 'v=spf1 mx -all', after: 'v=spf1 mx a -all' },
+    { record: 'DKIM', before: `eins._domainkey.example.com TXT ${old}`, after: `eins._domainkey.example.com TXT ${next}` },
+    { record: 'DMARC', before: null, after: 'v=DMARC1; p=reject' },
+  ])
+
+  records.splice(
+    records.findIndex((record) => record.name === '_dmarc.example.com'),
+    1,
+  )
+  await checkDomains(ctx)
+  assert.deepEqual(await changes(), [{ record: 'DMARC', before: 'v=DMARC1; p=reject', after: null }])
+})
+
+test('kommt ein Schlüssel dazu, wird die Domain gleich neu geprüft', async (t) => {
+  const setup = await start(t)
+  const { ctx } = setup
+  await setup.connect()
+  assert.deepEqual(waitingDomains(ctx), [])
+  await ctx.settings.update('checks', { selectors: { 'example.org': ['neu'] } })
+  assert.deepEqual(waitingDomains(ctx), ['example.org'])
+  await checkDomains(ctx)
+  assert.deepEqual(waitingDomains(ctx), [])
+})
+
 test('die Prüfung fragt die zuständigen Nameserver, nicht den Zwischenspeicher', async (t) => {
   const setup = await start(t)
   setup.network.cached = { 'TXT example.com': ['v=spf1 -all'] }
@@ -348,7 +405,7 @@ test('Postfächer anlegen, ändern und löschen', async (t) => {
 test('mit einem Leseschlüssel bleibt Mailcow unverändert und der Hinweis ist klar', async (t) => {
   const { admin, mailcow, ctx } = await start(t)
   mailcow.writable = false
-  ctx.settings.update('mailcow', { logInterval: 11 })
+  await ctx.settings.update('mailcow', { logInterval: 11 })
   await refreshDirectory(ctx)
   assert.equal((await admin.ask('GET', '/api/mailboxes')).body.writable, false)
   const refused = await admin.ask('PUT', '/api/mailboxes/emi@example.com', { name: 'Neu' })
@@ -392,7 +449,7 @@ test('Versandwege: anlegen, testen, zuordnen, abschalten und löschen', async (t
   await setup.connect()
   const { admin, mailcow, ctx } = setup
   const routes = () => ctx.snapshots.data<MailRoute[]>('routes')!
-  const base = { preset: 'custom', host: 'smtp.versand.example', port: 587, user: 'emi:konto', password: 'ge:heim', stored: false }
+  const base = { preset: 'custom', host: 'smtp.versand.example', port: 587, user: 'emi:konto', password: 'ge:heim' }
   assert.match((await admin.ask('POST', '/api/routes', { ...base, port: 465 })).body.error, /587/)
   const created = await admin.ask('POST', '/api/routes', base)
   assert.equal(created.status, 200, JSON.stringify(created.body))
@@ -435,7 +492,6 @@ test('ein Versandweg über Mailgun verlangt den Eintrag im SPF', async (t) => {
     port: 587,
     user: 'postmaster@example.org',
     password: 'x',
-    stored: false,
   })
   await admin.ask('PUT', '/api/assignments', { domain: 'example.org', route: ctx.snapshots.data<MailRoute[]>('routes')![0]!.id })
   await checkDomains(ctx)
@@ -446,18 +502,27 @@ test('ein Versandweg über Mailgun verlangt den Eintrag im SPF', async (t) => {
 
 test('eine Domain, die Amazon SES ablehnen würde, wird nur mit ausdrücklicher Bestätigung umgestellt', async (t) => {
   const { admin, mailcow, ctx } = await start(t)
-  ctx.settings.update('ses', { enabled: true, region: 'eu-central-1', accessKeyId: 'AKIA', secretAccessKey: 'geheim' })
-  const identity = (name: string, verified: boolean) => ({ name, verified, type: name.includes('@') ? 'EMAIL_ADDRESS' : 'DOMAIN' })
-  ctx.snapshots.put('ses.identities', [identity('example.org', true), identity('example.net', false), identity('mia@example.com', true)])
-  const base = { preset: 'ses', port: 587, user: '', password: '', stored: true }
+  const service = await ctx.services.add({
+    type: 'ses',
+    name: 'Amazon SES',
+    enabled: true,
+    config: { region: 'eu-central-1', accessKeyId: 'AKIA', secretAccessKey: 'geheim', events: 'none' },
+  })
+  const identity = (name: string, verified: boolean) => ({ name, state: verified ? 'verified' : 'pending' })
+  await ctx.snapshots.put(ctx.services.key(service.id, 'domains'), [
+    identity('example.org', true),
+    identity('example.net', false),
+    identity('mia@example.com', true),
+  ])
+  const base = { preset: 'ses', port: 587, user: '', password: '', stored: service.id }
   assert.equal((await admin.ask('POST', '/api/routes', { ...base, host: 'email-smtp.eu-central-1.amazonaws.com' })).status, 200)
   assert.equal(mailcow.relays[0]!.username, 'AKIA')
   assert.notEqual(mailcow.relays[0]!.password, 'geheim')
   assert.equal((await admin.ask('PUT', '/api/assignments', { domain: 'example.org', route: 1 })).status, 200)
   const pending = await admin.ask('PUT', '/api/assignments', { domain: 'example.net', route: 1 })
-  assert.deepEqual([pending.status, pending.body.risk], [409, { domain: 'example.net', known: true }])
+  assert.deepEqual([pending.status, pending.body.risk], [409, { domain: 'example.net', known: true, service: service.id }])
   const unknown = await admin.ask('PUT', '/api/mailboxes/emi@example.com', { route: 1 })
-  assert.deepEqual([unknown.status, unknown.body.risk], [409, { domain: 'example.com', known: false }])
+  assert.deepEqual([unknown.status, unknown.body.risk], [409, { domain: 'example.com', known: false, service: service.id }])
   assert.equal(mailcow.routeFor('emi@example.com'), null)
   assert.equal((await admin.ask('PUT', '/api/assignments', { mailboxes: ['mia@example.com'], route: 1 })).status, 200)
   assert.equal((await admin.ask('PUT', '/api/mailboxes/emi@example.com', { route: 1, force: true })).status, 200)

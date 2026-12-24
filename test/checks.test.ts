@@ -6,7 +6,7 @@ import { BlocklistChecker } from '../server/checks/blocklists.ts'
 import { DomainChecker, type DomainInput } from '../server/checks/domain.ts'
 import { amendSpf, SpfChecker } from '../server/checks/spf.ts'
 import { DnsProblem } from '../server/sources/network.ts'
-import { FakeNetwork } from './helpers.ts'
+import { FakeNetwork, german } from './helpers.ts'
 
 const HOST = 'mail.example.com'
 const IP = '203.0.113.25'
@@ -63,7 +63,7 @@ test('SPF erkennt zu viele Abfragen, doppelte Einträge und tote Verweise', asyn
   assert.equal(twice.result, 'permerror')
   const loose = await spf({ 'TXT example.com': ['v=spf1 include:weg.example.net -all'] })
   assert.equal(loose.result, 'permerror')
-  assert.match(loose.problems.join(), /weg\.example\.net/)
+  assert.match(loose.problems.map(german).join(), /weg\.example\.net/)
   const looped = await spf({ 'TXT example.com': ['v=spf1 include:example.com -all'] })
   assert.equal(looped.result, 'permerror')
 })
@@ -75,19 +75,19 @@ test('der SPF-Vorschlag behält, was schon eingetragen ist', () => {
   assert.equal(amendSpf(`v=spf1 a:${HOST} redirect=_spf.example.net`, `a:${HOST}`), `v=spf1 a:${HOST} redirect=_spf.example.net`)
 })
 
-test('DKIM vergleicht den Schlüssel im DNS mit dem in Mailcow', async () => {
+test('DKIM vergleicht den Schlüssel im DNS mit dem auf dem Mailserver', async () => {
   const [strong, other, weak] = [newKey(2048), newKey(2048), newKey(1024)]
   const run = async (published: string[], expected: string | null) =>
     (
       await inspect(
         { 'TXT dkim._domainkey.example.com': published },
-        { selectors: [{ selector: 'dkim', record: expected && `v=DKIM1;k=rsa;p=${expected}`, origin: 'mailcow' }] },
+        { selectors: [{ selector: 'dkim', record: expected && `v=DKIM1;k=rsa;p=${expected}`, origin: 'server' }] },
       )
     ).dkim!
   assert.equal((await run([`v=DKIM1; k=rsa; p=${strong}`], strong)).state, 'ok')
-  assert.match((await run([`v=DKIM1; k=rsa; p=${other}`], strong)).summary, /passt nicht/)
+  assert.match(german((await run([`v=DKIM1; k=rsa; p=${other}`], strong)).summary), /passt nicht/)
   assert.equal((await run([`v=DKIM1; k=rsa; p=${weak}`], weak)).state, 'warn')
-  assert.match((await run(['v=DKIM1; p='], strong)).summary, /widerrufen/)
+  assert.match(german((await run(['v=DKIM1; p='], strong)).summary), /widerrufen/)
   const missing = await run([], strong)
   assert.equal(missing.state, 'fail')
   assert.deepEqual(missing.records[0]!.edits, [
@@ -97,9 +97,18 @@ test('DKIM vergleicht den Schlüssel im DNS mit dem in Mailcow', async () => {
   assert.equal((await inspect({})).dkim!.setup, 'dkim')
 })
 
+test('die Länge eines Schlüssels, den der Versanddienst vorgibt, ist kein Mangel', async () => {
+  const record = `v=DKIM1;k=rsa;p=${newKey(1024)}`
+  const { dkim } = await inspect(
+    { 'TXT mail._domainkey.example.com': [record] },
+    { selectors: [{ selector: 'mail', record, origin: 'service', service: 'Brevo' }] },
+  )
+  assert.equal(dkim!.state, 'ok')
+})
+
 test('für Amazon SES wird ein vorhandener TXT-Eintrag durch den CNAME ersetzt', async () => {
   const name = 'abc._domainkey.example.com'
-  const selectors = [{ selector: 'abc', record: null, origin: 'ses' as const, target: 'abc.dkim.amazonses.com' }]
+  const selectors = [{ selector: 'abc', record: null, origin: 'service' as const, service: 'Amazon SES', target: 'abc.dkim.amazonses.com' }]
   const { dkim } = await inspect({ [`TXT ${name}`]: ['v=DKIM1; p='] }, { selectors })
   assert.deepEqual(
     dkim!.records[0]!.edits.map((edit) => [edit.type, edit.add]),
@@ -123,7 +132,7 @@ test('DMARC wird geerbt und bewertet', async () => {
     { domain: 'post.example.com' },
   )
   assert.equal(child.dmarc!.state, 'warn')
-  assert.ok(child.dmarc!.notes.includes('Geerbt von example.com'))
+  assert.ok(child.dmarc!.notes.map(german).includes('Geerbt von example.com'))
 })
 
 test('DMARC-Berichte an eine andere Domain brauchen dort eine Freigabe', async () => {
@@ -172,7 +181,7 @@ test('ein kaputter MX-Eintrag führt nicht zu einer unnötigen SPF-Änderung', a
   const { mx, spf: waiting } = await inspect(zone)
   assert.equal(mx!.state, 'fail')
   assert.equal(waiting!.state, 'fail')
-  assert.match(waiting!.summary, /sobald der MX-Eintrag stimmt/)
+  assert.match(german(waiting!.summary), /sobald der MX-Eintrag stimmt/)
   assert.deepEqual(waiting!.records[0]!.edits, [])
   const senders = [{ title: 'Amazon SES', include: 'amazonses.com' }]
   const { spf: both } = await inspect(zone, { senders })
@@ -209,9 +218,23 @@ test('der MX-Vorschlag entfernt nur tote Server', async () => {
   assert.equal(foreign.mx!.records[0]!.state, 'advice')
 })
 
-test('MAIL FROM für Amazon SES braucht genau einen MX und den passenden SPF-Eintrag', async () => {
-  const mailFrom = { domain: 'bounce.example.com', region: 'eu-central-1' }
-  const { mail_from: empty } = await inspect({}, { mailFrom })
+test('Einträge, die ein Versanddienst verlangt, werden einzeln geprüft', async () => {
+  const demand = {
+    title: 'Amazon SES',
+    records: [
+      {
+        role: 'return_path' as const,
+        type: 'MX',
+        name: 'bounce.example.com',
+        value: '10 feedback-smtp.eu-central-1.amazonses.com',
+        ok: null,
+      },
+      { role: 'spf' as const, type: 'TXT', name: 'bounce.example.com', value: 'v=spf1 include:amazonses.com ~all', ok: null },
+    ],
+  }
+  const code = { role: 'verify' as const, type: 'TXT', name: 'example.com', value: 'brevo-code:neu', ok: false }
+  const { service: empty } = await inspect({}, { services: [demand] })
+  assert.equal(empty!.state, 'warn')
   assert.deepEqual(
     empty!.records.map((record) => [record.state, record.want]),
     [
@@ -219,14 +242,22 @@ test('MAIL FROM für Amazon SES braucht genau einen MX und den passenden SPF-Ein
       ['missing', 'v=spf1 include:amazonses.com ~all'],
     ],
   )
-  const { mail_from: right } = await inspect(
+  const { service: right } = await inspect(
     {
       'MX bounce.example.com': [{ priority: 10, exchange: 'feedback-smtp.eu-central-1.amazonses.com' }],
-      'TXT bounce.example.com': ['v=spf1 include:amazonses.com ~all'],
+      'TXT bounce.example.com': ['v=spf1 include:amazonses.com -all'],
     },
-    { mailFrom },
+    { services: [demand] },
   )
   assert.equal(right!.state, 'ok')
+  const { service: old } = await inspect(
+    { 'TXT example.com': ['v=spf1 mx -all', 'brevo-code:alt'] },
+    { services: [{ title: 'Brevo', records: [code] }] },
+  )
+  assert.deepEqual(old!.records[0]!.live, ['brevo-code:alt'])
+  assert.deepEqual(old!.records[0]!.edits, [
+    { type: 'TXT', name: 'example.com', remove: { prefix: 'brevo-code:' }, add: ['brevo-code:neu'] },
+  ])
 })
 
 test('falsche Autokonfiguration schlägt den Tausch gegen einen CNAME vor', async () => {

@@ -5,7 +5,7 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
-const RANGES: Record<Range, { length: number; step: number }> = {
+export const RANGES: Record<Range, { length: number; step: number }> = {
   '1h': { length: HOUR, step: 5 * MINUTE },
   '6h': { length: 6 * HOUR, step: 10 * MINUTE },
   '24h': { length: DAY, step: 30 * MINUTE },
@@ -54,8 +54,8 @@ export function fillSeries(bounds: Bounds, names: string[], rows: { ts: number; 
 const OUT = "direction IN ('out', 'forward')"
 const SENT = "status NOT IN ('rejected', 'postponed')"
 
-export function totals(db: Db, from: number, to: number, domain?: string): Totals {
-  const row = db.get<Record<string, number | null>>(
+export async function totals(db: Db, from: number, to: number, domain?: string): Promise<Totals> {
+  const row = (await db.get<Record<string, number | null>>(
     `SELECT
       sum(CASE WHEN ${OUT} AND ${SENT} THEN n ELSE 0 END) AS sent,
       sum(CASE WHEN ${OUT} AND status IN ('delivered', 'relayed') THEN n ELSE 0 END) AS delivered,
@@ -67,9 +67,9 @@ export function totals(db: Db, from: number, to: number, domain?: string): Total
       sum(CASE WHEN direction = 'internal' AND status = 'delivered' THEN n ELSE 0 END) AS internal,
       sum(CASE WHEN ${OUT} AND status = 'delivered' THEN delay_sum ELSE 0 END) AS delay,
       sum(CASE WHEN ${OUT} AND status = 'delivered' THEN n ELSE 0 END) AS timed
-     FROM stats WHERE ts >= :from AND ts < :to AND (:domain IS NULL OR domain = :domain)`,
-    { from, to, domain: domain ?? null },
-  )!
+     FROM stats WHERE ts >= :from AND ts < :to${domain ? ' AND domain = :domain' : ''}`,
+    { from, to, ...(domain ? { domain } : {}) },
+  ))!
   const value = (key: string) => row[key] ?? 0
   return {
     sent: value('sent'),
@@ -86,8 +86,8 @@ export function totals(db: Db, from: number, to: number, domain?: string): Total
 
 export const TRAFFIC = ['delivered', 'deferred', 'bounced', 'received', 'postponed', 'rejected']
 
-export function trafficSeries(db: Db, bounds: Bounds): Point[] {
-  const rows = db.all<{ ts: number; name: string; value: number }>(
+export async function trafficSeries(db: Db, bounds: Bounds): Promise<Point[]> {
+  const rows = await db.all<{ ts: number; name: string; value: number }>(
     `SELECT ts, CASE
         WHEN ${OUT} AND status IN ('delivered', 'relayed') THEN 'delivered'
         WHEN ${OUT} AND status IN ('deferred', 'queued', 'held') THEN 'deferred'
@@ -95,14 +95,26 @@ export function trafficSeries(db: Db, bounds: Bounds): Point[] {
         WHEN direction = 'in' AND status = 'delivered' THEN 'received'
         WHEN direction = 'in' AND status IN ('rejected', 'postponed') THEN status
       END AS name, sum(n) AS value
-     FROM stats WHERE ts >= ? AND ts < ? GROUP BY 1, 2 HAVING name IS NOT NULL AND value <> 0`,
+     FROM stats WHERE ts >= ? AND ts < ? GROUP BY 1, 2`,
     [bounds.from, bounds.to],
   )
-  return fillSeries(bounds, TRAFFIC, rows)
+  return fillSeries(
+    bounds,
+    TRAFFIC,
+    rows.filter((row) => row.name !== null),
+  )
 }
 
-export function providerStats(db: Db, from: number, to: number): ProviderStat[] {
-  const rows = db.all<{
+export async function waySeries(db: Db, bounds: Bounds): Promise<Point[]> {
+  const rows = await db.all<{ ts: number; name: string; value: number }>(
+    `SELECT ts, source AS name, sum(n) AS value FROM stats WHERE ts >= ? AND ts < ? AND ${OUT} GROUP BY 1, 2`,
+    [bounds.from, bounds.to],
+  )
+  return fillSeries(bounds, [...new Set(['server', ...rows.map((row) => row.name)])], rows)
+}
+
+export async function providerStats(db: Db, from: number, to: number): Promise<ProviderStat[]> {
+  const rows = await db.all<{
     provider: string
     delivered: number
     deferred: number
@@ -119,20 +131,16 @@ export function providerStats(db: Db, from: number, to: number): ProviderStat[] 
       sum(CASE WHEN status = 'delivered' THEN delay_sum ELSE 0 END) AS delay,
       sum(CASE WHEN status = 'delivered' THEN n ELSE 0 END) AS timed
      FROM stats WHERE ts >= ? AND ts < ? AND ${OUT} AND ${SENT} AND status <> 'deleted' AND provider <> 'local'
-     GROUP BY provider HAVING total > 0 ORDER BY total DESC`,
+     GROUP BY provider HAVING sum(n) > 0 ORDER BY total DESC`,
     [from, to],
   )
-  const causes = new Map(
-    db
-      .all<{ provider: string; category: string }>(
-        `SELECT provider, category, max(value) FROM (
-           SELECT provider, category, sum(n) AS value FROM stats
-           WHERE ts >= ? AND ts < ? AND ${OUT} AND status IN ('bounced', 'expired', 'deferred') AND category <> '' GROUP BY 1, 2 HAVING value > 0
-         ) GROUP BY provider`,
-        [from, to],
-      )
-      .map((row) => [row.provider, row.category]),
+  const ranked = await db.all<{ provider: string; category: string; value: number }>(
+    `SELECT provider, category, sum(n) AS value FROM stats
+     WHERE ts >= ? AND ts < ? AND ${OUT} AND status IN ('bounced', 'expired', 'deferred') AND category <> ''
+     GROUP BY 1, 2 HAVING sum(n) > 0 ORDER BY value`,
+    [from, to],
   )
+  const causes = new Map(ranked.map((row) => [row.provider, row.category]))
   return rows.map((row) => ({
     provider: row.provider,
     total: row.total,
@@ -145,29 +153,28 @@ export function providerStats(db: Db, from: number, to: number): ProviderStat[] 
   }))
 }
 
-export function failureCategories(db: Db, from: number, to: number, statuses = ['bounced', 'expired']): CategoryStat[] {
+export function failureCategories(db: Db, from: number, to: number, statuses = ['bounced', 'expired']): Promise<CategoryStat[]> {
   return db.all<CategoryStat>(
     `SELECT category, sum(n) AS count FROM stats
      WHERE ts >= ? AND ts < ? AND ${OUT} AND status IN (${statuses.map((status) => `'${status}'`).join(', ')}) AND category <> ''
-     GROUP BY category HAVING count > 0 ORDER BY count DESC`,
+     GROUP BY category HAVING sum(n) > 0 ORDER BY count DESC`,
     [from, to],
   )
 }
 
-export function rejectReasons(db: Db, from: number, to: number): CategoryStat[] {
+export function rejectReasons(db: Db, from: number, to: number): Promise<CategoryStat[]> {
   return db.all<CategoryStat>(
     `SELECT category, sum(n) AS count FROM stats
      WHERE ts >= ? AND ts < ? AND direction = 'in' AND status IN ('rejected', 'postponed') AND category <> ''
-     GROUP BY category HAVING count > 0 ORDER BY count DESC`,
+     GROUP BY category HAVING sum(n) > 0 ORDER BY count DESC`,
     [from, to],
   )
 }
 
-export function flow(db: Db, from: number, to: number): FlowLink[] {
-  const rows = db.all<{ origin: string; target: string; value: number }>(
+export async function flow(db: Db, from: number, to: number): Promise<FlowLink[]> {
+  const rows = await db.all<{ origin: string; target: string; value: number }>(
     `SELECT CASE
-        WHEN ${OUT} AND source = 'ses' THEN 'ses'
-        WHEN ${OUT} THEN 'mailcow'
+        WHEN ${OUT} THEN source
         WHEN direction = 'in' THEN 'inbound'
         ELSE 'internal'
       END AS origin,
@@ -179,15 +186,15 @@ export function flow(db: Db, from: number, to: number): FlowLink[] {
         WHEN direction = 'in' AND status = 'postponed' THEN 'postponed'
         WHEN direction = 'in' AND status = 'rejected' THEN 'rejected'
       END AS target, sum(n) AS value
-     FROM stats WHERE ts >= ? AND ts < ? AND direction <> 'system' GROUP BY 1, 2 HAVING target IS NOT NULL AND value > 0`,
+     FROM stats WHERE ts >= ? AND ts < ? AND direction <> 'system' GROUP BY 1, 2 HAVING sum(n) > 0`,
     [from, to],
   )
   const junk =
-    db.value<number>(
+    (await db.value<number>(
       "SELECT sum(n) FROM scan_stats WHERE ts >= ? AND ts < ? AND outbound = 0 AND action IN ('add header', 'rewrite subject')",
       [from, to],
-    ) ?? 0
-  const links = rows.map((row) => ({ from: row.origin, to: row.target, value: row.value }))
+    )) ?? 0
+  const links = rows.filter((row) => row.target !== null).map((row) => ({ from: row.origin, to: row.target, value: row.value }))
   const inbox = links.find((link) => link.from === 'inbound' && link.to === 'inbox')
   if (inbox && junk > 0) {
     const moved = Math.min(junk, inbox.value)
@@ -197,37 +204,50 @@ export function flow(db: Db, from: number, to: number): FlowLink[] {
   return links.filter((link) => link.value > 0)
 }
 
-export function compact(db: Db, now = Date.now()) {
+export async function compact(db: Db, now = Date.now()) {
   const steps: [number, number][] = [
     [now - 14 * DAY, HOUR],
     [now - 120 * DAY, DAY],
   ]
-  db.tx(() => {
-    db.run('DELETE FROM stats WHERE n = 0 AND ts < ?', [now - DAY])
+  await db.tx(async () => {
+    await db.run('DELETE FROM stats WHERE n = 0 AND ts < ?', [now - DAY])
     for (const [before, step] of steps) {
       const limit = Math.floor(before / step) * step
-      const stale = db.value<number>('SELECT count(*) FROM stats WHERE ts < ? AND ts % ? <> 0', [limit, step]) ?? 0
+      const stale = (await db.value<number>('SELECT count(*) FROM stats WHERE ts < ? AND ts % ? <> 0', [limit, step])) ?? 0
       if (stale > 0) {
-        db.run(
+        await db.run(
           `INSERT INTO stats (ts, direction, source, provider, domain, status, category, n, delay_sum)
            SELECT ts - ts % :step, direction, source, provider, domain, status, category, sum(n), sum(delay_sum)
            FROM stats WHERE ts < :limit AND ts % :step <> 0 GROUP BY 1, 2, 3, 4, 5, 6, 7
-           ON CONFLICT DO UPDATE SET n = n + excluded.n, delay_sum = delay_sum + excluded.delay_sum`,
+           ON CONFLICT (ts, direction, source, provider, domain, status, category)
+           DO UPDATE SET n = stats.n + excluded.n, delay_sum = stats.delay_sum + excluded.delay_sum`,
           { step, limit },
         )
-        db.run('DELETE FROM stats WHERE ts < ? AND ts % ? <> 0', [limit, step])
+        await db.run('DELETE FROM stats WHERE ts < ? AND ts % ? <> 0', [limit, step])
       }
-      const scans = db.value<number>('SELECT count(*) FROM scan_stats WHERE ts < ? AND ts % ? <> 0', [limit, step]) ?? 0
+      const scans = (await db.value<number>('SELECT count(*) FROM scan_stats WHERE ts < ? AND ts % ? <> 0', [limit, step])) ?? 0
       if (scans > 0) {
-        db.run(
+        await db.run(
           `INSERT INTO scan_stats (ts, action, outbound, n, score_sum, duration_sum)
            SELECT ts - ts % :step, action, outbound, sum(n), sum(score_sum), sum(duration_sum)
            FROM scan_stats WHERE ts < :limit AND ts % :step <> 0 GROUP BY 1, 2, 3
-           ON CONFLICT DO UPDATE SET n = n + excluded.n, score_sum = score_sum + excluded.score_sum, duration_sum = duration_sum + excluded.duration_sum`,
+           ON CONFLICT (ts, action, outbound) DO UPDATE SET n = scan_stats.n + excluded.n,
+             score_sum = scan_stats.score_sum + excluded.score_sum, duration_sum = scan_stats.duration_sum + excluded.duration_sum`,
           { step, limit },
         )
-        db.run('DELETE FROM scan_stats WHERE ts < ? AND ts % ? <> 0', [limit, step])
+        await db.run('DELETE FROM scan_stats WHERE ts < ? AND ts % ? <> 0', [limit, step])
       }
+    }
+    const settled = Math.floor((now - 14 * DAY) / HOUR) * HOUR
+    const first = await db.value<number>('SELECT min(ts) FROM gauges WHERE ts < ? AND ts % ? <> 0', [settled, HOUR])
+    if (first) {
+      await db.run(
+        `INSERT INTO gauges (metric, dim, ts, value)
+         SELECT metric, dim, ts - ts % :hour, avg(value) FROM gauges WHERE ts >= :from AND ts < :settled GROUP BY 1, 2, 3
+         ON CONFLICT (metric, dim, ts) DO UPDATE SET value = excluded.value`,
+        { hour: HOUR, from: first - (first % HOUR), settled },
+      )
+      await db.run('DELETE FROM gauges WHERE ts < ? AND ts % ? <> 0', [settled, HOUR])
     }
   })
 }

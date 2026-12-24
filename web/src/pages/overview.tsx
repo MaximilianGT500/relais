@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router'
+import { useState } from 'react'
 import { REJECTS, type RejectReason } from '@shared/rejects.ts'
 import type { DeliveryItem, IncidentItem, OverviewData, Page as PageOf, ProviderStat } from '@shared/types.ts'
 import { TONES } from '../charts/base.tsx'
@@ -7,8 +8,11 @@ import { FlowChart } from '../charts/flow.tsx'
 import { BarList, Split } from '../charts/small.tsx'
 import { useAdmin } from '../app/session.tsx'
 import { useApi } from '../lib/api.ts'
-import { ago, change, count, percent } from '../lib/format.ts'
+import { ago, change, count, percent, plural } from '../lib/format.ts'
+import { say, t } from '../lib/i18n.ts'
 import { useFilters, useGo, useRange } from '../lib/search.ts'
+import { useWays, wayOf } from '../lib/ways.ts'
+import { Segments } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 import { Columns, Empty, Loaded, RangePicker, Section } from '../ui/layout.tsx'
 import { SeverityMark } from '../ui/marks.tsx'
@@ -27,15 +31,15 @@ import {
 } from './parts.tsx'
 
 const SENT = [
-  { key: 'delivered', label: 'Zugestellt', color: TONES.ok },
-  { key: 'deferred', label: 'Verzögert', color: TONES.wait },
-  { key: 'bounced', label: 'Bounces', color: TONES.fail },
+  { key: 'delivered', label: t`Zugestellt`, color: TONES.ok },
+  { key: 'deferred', label: t`Verzögert`, color: TONES.wait },
+  { key: 'bounced', label: t`Bounces`, color: TONES.fail },
 ]
 
 const RECEIVED = [
-  { key: 'received', label: 'Angenommen', color: TONES.ok },
-  { key: 'postponed', label: 'Zurückgestellt', color: TONES.mid },
-  { key: 'rejected', label: 'Abgewiesen', color: TONES.low },
+  { key: 'received', label: t`Angenommen`, color: TONES.taken },
+  { key: 'postponed', label: t`Zurückgestellt`, color: TONES.delayed },
+  { key: 'rejected', label: t`Abgewiesen`, color: TONES.refused },
 ]
 
 export function Incidents({ items }: { items: IncidentItem[] }) {
@@ -54,8 +58,8 @@ export function Incidents({ items }: { items: IncidentItem[] }) {
                 <SeverityMark severity={incident.severity} />
               </span>
               <span className="min-w-0">
-                <span className={cx('font-medium', incident.ackAt !== null && 'text-soft')}>{incident.title}</span>
-                <span className="block text-sm text-soft">{incident.detail}</span>
+                <span className={cx('font-medium', incident.ackAt !== null && 'text-soft')}>{say(incident.title)}</span>
+                <span className="block text-sm text-soft">{say(incident.detail)}</span>
               </span>
               <span className="num text-sm whitespace-nowrap text-faint">{ago(incident.openedAt)}</span>
             </Link>
@@ -69,35 +73,70 @@ export function Incidents({ items }: { items: IncidentItem[] }) {
 const providerColumns: Column<ProviderStat>[] = [
   {
     key: 'provider',
-    title: 'Anbieter',
+    title: t`Anbieter`,
     render: (row) => <span className="whitespace-nowrap">{providerName(row.provider)}</span>,
     sort: (row) => providerName(row.provider),
   },
-  { key: 'total', title: 'Gesendet', align: 'right', render: (row) => count(row.total), sort: (row) => row.total },
+  { key: 'total', title: t`Gesendet`, align: 'right', render: (row) => count(row.total), sort: (row) => row.total },
   {
     key: 'split',
-    title: 'Ergebnis',
-    className: 'w-[34%] min-w-28 max-sm:hidden',
+    title: t`Ergebnis`,
+    className: 'w-[34%] min-w-16 max-sm:hidden',
     render: (row) => (
       <Split
         label={providerName(row.provider)}
         parts={[
-          { key: 'delivered', label: 'Zugestellt', value: row.delivered, color: TONES.ok },
-          { key: 'deferred', label: 'Verzögert', value: row.deferred, color: TONES.wait },
-          { key: 'bounced', label: 'Bounces', value: row.bounced, color: TONES.fail },
+          { key: 'delivered', label: t`Zugestellt`, value: row.delivered, color: TONES.ok },
+          { key: 'deferred', label: t`Verzögert`, value: row.deferred, color: TONES.wait },
+          { key: 'bounced', label: t`Bounces`, value: row.bounced, color: TONES.fail },
         ]}
       />
     ),
   },
-  { key: 'rate', title: 'Zustellrate', align: 'right', render: (row) => percent(row.rate), sort: (row) => row.rate },
+  { key: 'rate', title: t`Zustellrate`, align: 'right', render: (row) => percent(row.rate), sort: (row) => row.rate },
   {
     key: 'bounced',
-    title: 'Bounces',
+    title: t`Bounces`,
     align: 'right',
     render: (row) => (row.bounced > 0 ? <span className="text-fail">{count(row.bounced)}</span> : <span className="text-faint">0</span>),
     sort: (row) => row.bounced,
   },
 ]
+
+const noteOf = (amount: string, difference: string | null) => (difference ? t`${amount}, ${difference} zum Zeitraum davor` : amount)
+
+function SentChart({ data }: { data: OverviewData }) {
+  const ways = useWays()
+  const [by, setBy] = useState<'result' | 'way'>('result')
+  const present = Object.keys(data.ways[0] ?? {}).filter((key) => key !== 'ts' && data.ways.some((point) => (point[key] ?? 0) > 0))
+  const known = [...ways.map((way) => way.id), ...present.filter((id) => !ways.some((way) => way.id === id))]
+  const series = known
+    .filter((id) => present.includes(id))
+    .map((id) => {
+      const way = wayOf(ways, id)
+      return { key: id, label: id === 'server' ? t`Direkt` : way.title, color: way.tone }
+    })
+  const choice = (
+    <Segments
+      label={t`Aufteilen`}
+      value={by}
+      onChange={setBy}
+      options={[
+        { value: 'result', label: t`Ergebnis` },
+        { value: 'way', label: t`Weg` },
+      ]}
+    />
+  )
+  return (
+    <ColumnChart
+      points={by === 'way' ? data.ways : data.series}
+      bounds={data.range}
+      series={by === 'way' ? series : SENT}
+      label={by === 'way' ? t`Versand nach Weg` : t`Versand im Zeitverlauf`}
+      {...(series.length > 1 ? { actions: choice } : {})}
+    />
+  )
+}
 
 function Content({ data }: { data: OverviewData }) {
   const [search, setFilters] = useFilters()
@@ -118,38 +157,32 @@ function Content({ data }: { data: OverviewData }) {
           <Incidents items={urgent} />
           {more > 0 && (
             <Link to="/alarme" className="mt-2 inline-block text-sm text-soft underline underline-offset-4 hover:text-ink">
-              {more === 1 ? 'Ein weiterer Hinweis' : `${more} weitere Hinweise`}
+              {more === 1 ? t`Ein weiterer Hinweis` : t`${more} weitere Hinweise`}
             </Link>
           )}
         </div>
       )}
 
-      <Section title="Weg der Nachrichten">
+      <Section title={t`Weg der Nachrichten`}>
         <FlowChart links={data.flow} range={range} />
       </Section>
 
       <Columns>
-        <Section
-          title="Versand"
-          note={`${count(totals.sent)} Nachrichten${change(totals.sent, previous.sent) ? `, ${change(totals.sent, previous.sent)} zum Zeitraum davor` : ''}`}
-        >
-          <ColumnChart points={data.series} bounds={data.range} series={SENT} label="Versand im Zeitverlauf" />
+        <Section title={t`Versand`} note={noteOf(plural(totals.sent, t`Nachricht`, t`Nachrichten`), change(totals.sent, previous.sent))}>
+          <SentChart data={data} />
         </Section>
-        <Section
-          title="Empfang"
-          note={`${count(inbound)} Versuche${change(inbound, inboundBefore) ? `, ${change(inbound, inboundBefore)} zum Zeitraum davor` : ''}`}
-        >
-          <ColumnChart points={data.series} bounds={data.range} series={RECEIVED} label="Empfang im Zeitverlauf" />
+        <Section title={t`Empfang`} note={noteOf(plural(inbound, t`Versuch`, t`Versuche`), change(inbound, inboundBefore))}>
+          <ColumnChart points={data.series} bounds={data.range} series={RECEIVED} label={t`Empfang im Zeitverlauf`} />
         </Section>
       </Columns>
 
       <Columns>
-        <Section title="Zustellung nach Anbieter">
+        <Section title={t`Zustellung nach Anbieter`}>
           {data.providers.length === 0 ? (
-            <Empty title="Noch nichts versendet" />
+            <Empty title={t`Noch nichts versendet`} />
           ) : (
             <Table
-              label="Zustellung nach Anbieter"
+              label={t`Zustellung nach Anbieter`}
               rows={data.providers.slice(0, 10)}
               columns={providerColumns}
               id={(row) => row.provider}
@@ -158,35 +191,35 @@ function Content({ data }: { data: OverviewData }) {
             />
           )}
         </Section>
-        <div className="grid content-start gap-x-10 sm:grid-cols-2">
-          <Section title="Gründe für Bounces">
+        <div className="grid grid-cols-1 content-start gap-x-10 sm:grid-cols-2">
+          <Section title={t`Gründe für Bounces`}>
             {data.failures.length === 0 ? (
-              <Empty title="Keine Bounces">In diesem Zeitraum kam alles an.</Empty>
+              <Empty title={t`Keine Bounces`}>{t`In diesem Zeitraum kam alles an.`}</Empty>
             ) : (
               <BarList
-                label="Gründe für Bounces"
+                label={t`Gründe für Bounces`}
                 onPick={(category) => go('/bounces', { category })}
                 items={data.failures.slice(0, 8).map((entry) => ({
                   key: entry.category,
-                  label: failureInfo(entry.category).title,
+                  label: say(failureInfo(entry.category).title),
                   value: entry.count,
                   tone: TONES.fail,
                 }))}
               />
             )}
           </Section>
-          <Section title="Gründe für Abweisungen">
+          <Section title={t`Gründe für Abweisungen`}>
             {data.rejects.length === 0 ? (
-              <Empty title="Nichts abgewiesen" />
+              <Empty title={t`Nichts abgewiesen`} />
             ) : (
               <BarList
-                label="Gründe für Abweisungen"
+                label={t`Gründe für Abweisungen`}
                 onPick={(category) => go('/nachrichten', { category, status: 'rejected,postponed' })}
                 items={data.rejects.slice(0, 8).map((entry) => ({
                   key: entry.category,
-                  label: REJECTS[entry.category as RejectReason]?.title ?? 'Sonstiger Grund',
+                  label: say(REJECTS[entry.category as RejectReason]?.title ?? t`Sonstiger Grund`),
                   value: entry.count,
-                  tone: TONES.low,
+                  tone: TONES.delayed,
                 }))}
               />
             )}
@@ -195,16 +228,18 @@ function Content({ data }: { data: OverviewData }) {
       </Columns>
 
       <Section
-        title="Letzte Nachrichten"
+        title={t`Letzte Nachrichten`}
         actions={
-          <Link to="/nachrichten" search={keep as never} className="text-sm text-soft underline underline-offset-4 hover:text-ink">
-            Alle Nachrichten
-          </Link>
+          <Link
+            to="/nachrichten"
+            search={keep as never}
+            className="text-sm text-soft underline underline-offset-4 hover:text-ink"
+          >{t`Alle Nachrichten`}</Link>
         }
       >
         <Table
           fixed
-          label="Letzte Nachrichten"
+          label={t`Letzte Nachrichten`}
           rows={recent.data?.items ?? []}
           columns={[stackedColumn, statusColumn, timeColumn, senderColumn, rcptColumn, subjectColumn, providerColumn, delayColumn]}
           id={(item) => String(item.id)}
@@ -217,28 +252,37 @@ function Content({ data }: { data: OverviewData }) {
 }
 
 const CONNECTIONS = [
-  { id: 'mailcow', title: 'Mailcow', text: 'Versand, Empfang, Warteschlange, Quarantäne, Postfächer und der Zustand des Servers' },
-  { id: 'rspamd', title: 'Rspamd', text: 'Regeln mit Beschreibung, Lernstand und Fehlermeldungen' },
-  { id: 'ses', title: 'Amazon SES', text: 'Kontingent, Ruf, Sperrliste und was nach der Übergabe passiert' },
+  {
+    to: '/einstellungen',
+    search: { section: 'server' },
+    title: t`Mailserver`,
+    text: t`Mailcow oder Stalwart: Versand, Empfang, Warteschlange, Domains und Postfächer`,
+  },
+  {
+    to: '/versand',
+    search: { view: 'add' },
+    title: t`Versanddienst`,
+    text: t`Amazon SES, Brevo, Scaleway und andere: Kontingent, Sperrliste und was nach der Übergabe passiert`,
+  },
+  {
+    to: '/einstellungen',
+    search: { section: 'rspamd' },
+    title: 'Rspamd',
+    text: t`Regeln mit Beschreibung, Lernstand und Fehlermeldungen`,
+  },
 ]
 
 function Welcome() {
   return (
     <ul className="max-w-3xl border-t border-line">
       {CONNECTIONS.map((connection) => (
-        <li key={connection.id} className="border-b border-line">
-          <Link
-            to="/einstellungen"
-            search={{ section: connection.id } as never}
-            className="group flex items-center justify-between gap-6 py-5"
-          >
+        <li key={connection.title} className="border-b border-line">
+          <Link to={connection.to} search={connection.search as never} className="group flex items-center justify-between gap-6 py-5">
             <span className="min-w-0">
               <span className="block text-lg font-medium">{connection.title}</span>
               <span className="block text-sm text-soft">{connection.text}</span>
             </span>
-            <span className="shrink-0 text-sm font-medium underline decoration-faint underline-offset-4 group-hover:decoration-ink">
-              Verbinden
-            </span>
+            <span className="shrink-0 text-sm font-medium underline decoration-faint underline-offset-4 group-hover:decoration-ink">{t`Verbinden`}</span>
           </Link>
         </li>
       ))}
@@ -252,13 +296,13 @@ export function Overview() {
   const overview = useApi<OverviewData>('overview', { range }, { every: 30_000 })
   const lead = overview.data?.lead
   const sources = overview.data?.sources
-  const empty = sources !== undefined && !sources.mailcow && !sources.ses && overview.data?.lastMessageAt === null
+  const empty = sources !== undefined && !sources.server.configured && sources.sending.length === 0 && overview.data?.lastMessageAt === null
   return (
     <>
       <header className="flex flex-wrap items-start justify-between gap-x-8 gap-y-5 pt-8 pb-9 lg:pt-12">
         <div className="min-w-0">
-          <h1 className="max-w-4xl text-lead font-medium tracking-[-0.03em] text-balance">{lead?.headline ?? 'Übersicht'}</h1>
-          {lead && <p className="mt-3 text-soft">{lead.detail}</p>}
+          <h1 className="max-w-4xl text-lead font-medium tracking-[-0.03em] text-balance">{say(lead?.headline ?? t`Übersicht`)}</h1>
+          {lead && <p className="mt-3 text-soft">{say(lead.detail)}</p>}
         </div>
         {!empty && <RangePicker />}
       </header>

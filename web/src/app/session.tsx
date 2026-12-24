@@ -1,15 +1,17 @@
-import { createContext, use, useState, type ReactNode, type SubmitEvent } from 'react'
+import { createContext, use, useEffect, useState, type ReactNode, type SubmitEvent } from 'react'
 import type { SessionInfo } from '@shared/types.ts'
 import { queries, send, useApi } from '../lib/api.ts'
+import { preferred, t, wanted } from '../lib/i18n.ts'
 import { Button, Field, Input, SecretInput } from '../ui/controls.tsx'
 import { Problem } from '../ui/layout.tsx'
 import { Logo } from '../ui/marks.tsx'
+import { LanguageSelect } from './language.tsx'
 
 const SessionContext = createContext<SessionInfo | null>(null)
 
 export function useSession(): SessionInfo {
   const session = use(SessionContext)
-  if (!session) throw new Error('Keine Sitzung')
+  if (!session) throw new Error(t`Keine Sitzung`)
   return session
 }
 
@@ -24,6 +26,7 @@ function Gate({ title, text, children }: { title: string; text?: string; childre
       <h1 className="mt-6 text-xl font-medium tracking-[-0.015em]">{title}</h1>
       {text && <p className="mt-2 text-soft">{text}</p>}
       <div className="mt-7">{children}</div>
+      <LanguageSelect quiet className="mt-8 -ml-3 self-start" />
     </main>
   )
 }
@@ -38,7 +41,7 @@ function useForm(work: () => Promise<void>) {
     try {
       await work()
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : 'Das hat nicht geklappt')
+      setError(problem instanceof Error ? problem.message : t`Das hat nicht geklappt`)
     } finally {
       setBusy(false)
     }
@@ -57,10 +60,10 @@ function Login() {
     else await refresh()
   })
   return (
-    <Gate title="Anmelden">
+    <Gate title={t`Anmelden`}>
       <form onSubmit={submit} className="grid gap-4">
         {asks ? (
-          <Field label="Code aus deiner Authenticator-App">
+          <Field label={t`Code aus deiner Authenticator-App`}>
             {(id) => (
               <Input
                 id={id}
@@ -78,7 +81,7 @@ function Login() {
           </Field>
         ) : (
           <>
-            <Field label="Name">
+            <Field label={t`Name`}>
               {(id) => (
                 <Input
                   id={id}
@@ -91,7 +94,7 @@ function Login() {
                 />
               )}
             </Field>
-            <Field label="Passwort">
+            <Field label={t`Passwort`}>
               {(id) => (
                 <SecretInput
                   id={id}
@@ -111,7 +114,7 @@ function Login() {
           </p>
         )}
         <Button type="submit" look="solid" busy={busy} className="mt-2 h-9">
-          {asks ? 'Code bestätigen' : 'Anmelden'}
+          {asks ? t`Code bestätigen` : t`Anmelden`}
         </Button>
         {asks && (
           <Button
@@ -120,9 +123,7 @@ function Login() {
               setAsks(false)
               setCode('')
             }}
-          >
-            Zurück
-          </Button>
+          >{t`Zurück`}</Button>
         )}
       </form>
     </Gate>
@@ -138,9 +139,9 @@ function Setup() {
     await refresh()
   })
   return (
-    <Gate title="Relais einrichten" text="Lege den ersten Zugang an. Er bekommt alle Rechte.">
+    <Gate title={t`Relais einrichten`} text={t`Lege den ersten Zugang an. Er bekommt alle Rechte.`}>
       <form onSubmit={submit} className="grid gap-4">
-        <Field label="Einrichtungscode" hint="Steht beim Start im Protokoll des Servers.">
+        <Field label={t`Einrichtungscode`} hint={t`Steht beim Start im Protokoll des Servers.`}>
           {(id) => (
             <Input
               id={id}
@@ -153,7 +154,7 @@ function Setup() {
             />
           )}
         </Field>
-        <Field label="Name">
+        <Field label={t`Name`}>
           {(id) => (
             <Input
               id={id}
@@ -166,7 +167,7 @@ function Setup() {
             />
           )}
         </Field>
-        <Field label="Passwort" hint="Mindestens 10 Zeichen.">
+        <Field label={t`Passwort`} hint={t`Mindestens 10 Zeichen.`}>
           {(id) => (
             <SecretInput
               id={id}
@@ -183,17 +184,25 @@ function Setup() {
             {error}
           </p>
         )}
-        <Button type="submit" look="solid" busy={busy} className="mt-2 h-9">
-          Zugang anlegen
-        </Button>
+        <Button type="submit" look="solid" busy={busy} className="mt-2 h-9">{t`Zugang anlegen`}</Button>
       </form>
     </Gate>
   )
 }
 
+function Reload() {
+  useEffect(() => location.reload(), [])
+  return null
+}
+
 export function SessionGate({ children }: { children: ReactNode }) {
   const session = useApi<SessionInfo>('session', {}, { every: 5 * 60_000 })
-  if (session.data?.state === 'ready') return <SessionContext value={session.data}>{children}</SessionContext>
+  if (session.data?.state === 'ready') {
+    if (preferred(session.data.user?.language, session.data.language) !== wanted) {
+      return <Reload />
+    }
+    return <SessionContext value={session.data}>{children}</SessionContext>
+  }
   if (session.data?.state === 'login') return <Login />
   if (session.data?.state === 'setup') return <Setup />
   if (session.error) {

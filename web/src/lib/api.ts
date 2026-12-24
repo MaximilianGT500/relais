@@ -8,7 +8,9 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query'
+import type { Text } from '@shared/speech.ts'
 import type { Page } from '@shared/types.ts'
+import { say, t } from './i18n.ts'
 
 export type QueryParams = Record<string, string | number | boolean | null | undefined>
 
@@ -40,14 +42,20 @@ export function address(path: string, params: QueryParams = {}): string {
   return `/api/${path}${text ? `?${text}` : ''}`
 }
 
+const reach: Transport = (path, init) =>
+  transport(path, init).catch((error: unknown) => {
+    throw init?.signal?.aborted ? error : new Error(t`Relais ist gerade nicht erreichbar`, { cause: error })
+  })
+
 async function read<T>(response: Response): Promise<T> {
-  const body = (await response.json().catch(() => null)) as (T & { error?: string }) | null
-  if (!response.ok) throw new ApiError(response.status, body?.error ?? `Der Server antwortet mit HTTP ${response.status}`, body)
+  const body = (await response.json().catch(() => null)) as (T & { error?: string; text?: Text }) | null
+  if (!response.ok)
+    throw new ApiError(response.status, say(body?.text ?? body?.error ?? t`Der Server antwortet mit HTTP ${response.status}`), body)
   return body as T
 }
 
 export async function get<T>(path: string, params?: QueryParams, signal?: AbortSignal): Promise<T> {
-  return read<T>(await transport(address(path, params), { signal: signal ?? null }))
+  return read<T>(await reach(address(path, params), { signal: signal ?? null }))
 }
 
 export async function send<T = { ok: boolean }>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
@@ -57,11 +65,11 @@ export async function send<T = { ok: boolean }>(method: 'POST' | 'PUT' | 'DELETE
     init.headers = { 'content-type': 'application/json' }
     init.body = JSON.stringify(body ?? {})
   }
-  return read<T>(await transport(`/api/${path}`, init))
+  return read<T>(await reach(`/api/${path}`, init))
 }
 
 export async function download(path: string, params: QueryParams, name: string) {
-  const response = await transport(address(path, params), {})
+  const response = await reach(address(path, params), {})
   if (!response.ok) await read(response)
   const url = URL.createObjectURL(await response.blob())
   const link = document.createElement('a')
@@ -102,11 +110,13 @@ export function useApi<T>(
   })
 }
 
+export const concerns = (path: string, area: string) => path === area || path.startsWith(`${area}/`)
+
 export function useSend<TInput = void, TOutput = { ok: boolean }>(work: (input: TInput) => Promise<TOutput>, touches: string[] = []) {
   const client = useQueryClient()
   return useMutation<TOutput, Error, TInput>({
     mutationFn: work,
-    onSettled: () => Promise.all(touches.map((key) => client.invalidateQueries({ queryKey: [key] }))),
+    onSettled: () => client.invalidateQueries({ predicate: ({ queryKey }) => touches.some((path) => concerns(String(queryKey[0]), path)) }),
   })
 }
 

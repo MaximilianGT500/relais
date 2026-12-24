@@ -1,15 +1,20 @@
 import { Link } from '@tanstack/react-router'
 import { useState, type SubmitEvent } from 'react'
-import { presetIdFor, ROUTE_PRESETS, SES_REGIONS, sesHost, sesRegionOf, type RoutePresetId } from '@shared/routes.ts'
+import { presetIdFor, ROUTE_PRESETS, sesHost, sesRegionOf, type RoutePresetId } from '@shared/routes.ts'
+import { SES_REGIONS } from '@shared/services.ts'
 import type { RouteEntry, RouteOverview } from '@shared/views.ts'
 import { send, useSend } from '../../lib/api.ts'
+import { rich, say, t } from '../../lib/i18n.ts'
+import { useServer } from '../../lib/ways.ts'
 import { Button, Field, Input, SecretInput, Select, Segments } from '../../ui/controls.tsx'
 import { Confirm, Dialog, complain, notify } from '../../ui/overlay.tsx'
 import { usage } from './usage.ts'
 
 const TOUCHES = ['routes', 'mailboxes', 'domains']
 
-const PRESETS = (Object.keys(ROUTE_PRESETS) as RoutePresetId[]).map((value) => ({ value, label: ROUTE_PRESETS[value].title }))
+const PRESETS = (Object.keys(ROUTE_PRESETS) as RoutePresetId[]).map((value) => ({ value, label: say(ROUTE_PRESETS[value].title) }))
+
+type Stored = RouteOverview['stored'][number]
 
 interface Draft {
   preset: RoutePresetId
@@ -17,32 +22,38 @@ interface Draft {
   port: string
   user: string
   password: string
-  stored: boolean
+  stored: number | null
 }
 
-function draftFor(preset: RoutePresetId, ses: RouteOverview['ses']): Draft {
+const REGIONS: Record<string, string> = { eu: 'Europa', us: 'USA' }
+
+function draftFor(preset: RoutePresetId, stored: Stored[]): Draft {
   const { hosts, ports, user } = ROUTE_PRESETS[preset]
+  const known = stored.find((entry) => entry.type === preset)
+  const near = hosts.find((entry) => entry.label === REGIONS[known?.region ?? '']) ?? hosts[0]
   return {
     preset,
-    host: preset === 'ses' ? sesHost(ses.region) : (hosts[0]?.host ?? ''),
+    host: preset === 'ses' ? sesHost(known?.region ?? 'eu-central-1') : (near?.host ?? ''),
     port: String(ports[0]),
     user: user.value ?? '',
     password: '',
-    stored: preset === 'ses' && ses.connected,
+    stored: known?.id ?? null,
   }
 }
 
-function RouteForm({ route, ses, onClose }: { route: RouteEntry | null; ses: RouteOverview['ses']; onClose: () => void }) {
+function RouteForm({ route, stored, onClose }: { route: RouteEntry | null; stored: Stored[]; onClose: () => void }) {
+  const server = useServer()
   const [draft, setDraft] = useState<Draft>(() =>
     route
-      ? { preset: presetIdFor(route.host), host: route.host, port: String(route.port), user: route.user, password: '', stored: false }
-      : draftFor('ses', ses),
+      ? { preset: presetIdFor(route.host), host: route.host, port: String(route.port), user: route.user, password: '', stored: null }
+      : draftFor(stored[0]?.type ?? 'custom', stored),
   )
   const [error, setError] = useState<string | null>(null)
   const set = (patch: Partial<Draft>) => setDraft((before) => ({ ...before, ...patch }))
   const info = ROUTE_PRESETS[draft.preset]
   const region = sesRegionOf(draft.host)
   const ports = [...new Set([...info.ports, Number(draft.port)])].filter((port) => port > 0)
+  const accounts = stored.filter((entry) => entry.type === draft.preset)
   const save = useSend(() => {
     const input = { host: draft.host.trim(), port: Number(draft.port), user: draft.user.trim(), password: draft.password }
     return route
@@ -56,8 +67,8 @@ function RouteForm({ route, ses, onClose }: { route: RouteEntry | null; ses: Rou
     save.mutate(undefined, {
       onSuccess: () => {
         notify(
-          route ? 'Versandweg gespeichert' : 'Versandweg angelegt',
-          route ? undefined : 'Teste ihn jetzt und ordne ihm Domains oder Postfächer zu.',
+          route ? t`Versandweg gespeichert` : t`Versandweg angelegt`,
+          route ? undefined : t`Teste ihn jetzt und ordne ihm Domains oder Postfächer zu.`,
         )
         onClose()
       },
@@ -67,15 +78,15 @@ function RouteForm({ route, ses, onClose }: { route: RouteEntry | null; ses: Rou
   return (
     <form onSubmit={submit} className="grid gap-5">
       {!route && (
-        <Field label="Dienst">
+        <Field label={t`Dienst`}>
           {() => (
             <Select
-              label="Dienst"
+              label={t`Dienst`}
               className="h-9"
               value={draft.preset}
               options={PRESETS}
               onChange={(preset) => {
-                setDraft(draftFor(preset, ses))
+                setDraft(draftFor(preset, stored))
                 setError(null)
               }}
             />
@@ -83,31 +94,31 @@ function RouteForm({ route, ses, onClose }: { route: RouteEntry | null; ses: Rou
         </Field>
       )}
       {draft.preset === 'ses' && region ? (
-        <Field label="Region" hint={draft.host}>
+        <Field label={t`Region`} hint={draft.host}>
           {() => (
             <Select
-              label="Region"
+              label={t`Region`}
               className="h-9"
               value={region}
-              options={SES_REGIONS.map(([value, label]) => ({ value: value as string, label: `${label} (${value})` }))}
+              options={SES_REGIONS.map(([value, label]) => ({ value: value as string, label: `${say(label)} (${value})` }))}
               onChange={(value) => set({ host: sesHost(value) })}
             />
           )}
         </Field>
       ) : info.hosts.length > 1 ? (
-        <Field label="Server" hint={draft.host}>
+        <Field label={t`Server`} hint={draft.host}>
           {() => (
             <Select
-              label="Server"
+              label={t`Server`}
               className="h-9"
               value={draft.host}
-              options={info.hosts.map((entry) => ({ value: entry.host, label: entry.label }))}
+              options={info.hosts.map((entry) => ({ value: entry.host, label: say(entry.label) }))}
               onChange={(host) => set({ host })}
             />
           )}
         </Field>
       ) : (
-        <Field label="Server">
+        <Field label={t`Server`}>
           {(id) => (
             <Input
               id={id}
@@ -120,7 +131,14 @@ function RouteForm({ route, ses, onClose }: { route: RouteEntry | null; ses: Rou
           )}
         </Field>
       )}
-      <Field label="Port" hint="Mailcow verbindet sich immer mit STARTTLS. Port 465 funktioniert deshalb nicht.">
+      <Field
+        label={t`Port`}
+        hint={
+          server.kind === 'mailcow'
+            ? t`Mailcow verbindet sich immer mit STARTTLS. Port 465 funktioniert deshalb nicht.`
+            : t`Port 465 verschlüsselt von Anfang an, alle anderen mit STARTTLS.`
+        }
+      >
         {(id) =>
           draft.preset === 'custom' ? (
             <Input
@@ -136,7 +154,7 @@ function RouteForm({ route, ses, onClose }: { route: RouteEntry | null; ses: Rou
           ) : (
             <span>
               <Segments
-                label="Port"
+                label={t`Port`}
                 value={draft.port}
                 options={ports.map((port) => ({ value: String(port), label: String(port) }))}
                 onChange={(port) => set({ port })}
@@ -145,31 +163,31 @@ function RouteForm({ route, ses, onClose }: { route: RouteEntry | null; ses: Rou
           )
         }
       </Field>
-      {draft.preset === 'ses' && !route && ses.connected && (
-        <Field label="Zugang">
+      {!route && accounts.length > 0 && (
+        <Field label={t`Zugang`}>
           {() => (
-            <span>
-              <Segments
-                label="Zugang"
-                value={draft.stored ? 'stored' : 'own'}
-                options={[
-                  { value: 'stored', label: 'Gespeicherter AWS-Zugang' },
-                  { value: 'own', label: 'Eigene SMTP-Daten' },
-                ]}
-                onChange={(value) => set({ stored: value === 'stored' })}
-              />
-            </span>
+            <Select
+              label={t`Zugang`}
+              className="h-9"
+              value={String(draft.stored ?? 'own')}
+              options={[
+                ...accounts.map((entry) => ({ value: String(entry.id), label: t`Gespeicherter Zugang von ${entry.name}` })),
+                { value: 'own', label: t`Eigene SMTP-Daten` },
+              ]}
+              onChange={(value) => set({ stored: value === 'own' ? null : Number(value) })}
+            />
           )}
         </Field>
       )}
-      {draft.stored ? (
+      {draft.stored !== null ? (
         <p className="text-sm text-soft">
-          Relais leitet das SMTP-Passwort aus deinem hinterlegten geheimen Schlüssel ab, so wie AWS es beschreibt, und gibt es an Mailcow
-          weiter. Der IAM-Benutzer braucht dafür das Recht ses:SendRawEmail.
+          {draft.preset === 'ses'
+            ? t`Relais leitet das SMTP-Passwort aus deinem hinterlegten geheimen Schlüssel ab, so wie AWS es beschreibt, und gibt es an ${server.title} weiter. Der IAM-Benutzer braucht dafür das Recht ses:SendRawEmail.`
+            : t`Relais gibt den hinterlegten Zugang an ${server.title} weiter.`}
         </p>
       ) : (
         <>
-          <Field label={info.user.label}>
+          <Field label={say(info.user.label)}>
             {(id) => (
               <Input
                 id={id}
@@ -182,10 +200,10 @@ function RouteForm({ route, ses, onClose }: { route: RouteEntry | null; ses: Rou
             )}
           </Field>
           <Field
-            label={info.password.label}
+            label={say(info.password.label)}
             hint={
               draft.preset === 'ses'
-                ? 'Das ist nicht der geheime AWS-Schlüssel. SES zeigt es dir beim Erstellen der SMTP-Zugangsdaten.'
+                ? t`Das ist nicht der geheime AWS-Schlüssel. SES zeigt es dir beim Erstellen der SMTP-Zugangsdaten.`
                 : undefined
             }
           >
@@ -202,15 +220,14 @@ function RouteForm({ route, ses, onClose }: { route: RouteEntry | null; ses: Rou
         </>
       )}
       <p className="text-sm text-soft">
-        {info.note}
-        {draft.preset === 'ses' && !ses.connected && (
+        {say(info.note)}
+        {!route && draft.preset !== 'custom' && accounts.length === 0 && (
           <>
             {' '}
-            Mit einem{' '}
-            <Link to="/einstellungen" search={{ section: 'ses' } as never} className="text-ink underline underline-offset-4">
-              verbundenen AWS-Konto
-            </Link>{' '}
-            übernimmt Relais den Zugang von selbst.
+            {rich(
+              t`Verbindest du ${info.title} unter <0>Versanddienste</0>, siehst du auch, was mit deinen Nachrichten nach der Übergabe passiert.`,
+              [<Link to="/versand" search={{ view: 'add' } as never} className="text-ink underline underline-offset-4" />],
+            )}
           </>
         )}
       </p>
@@ -223,54 +240,40 @@ function RouteForm({ route, ses, onClose }: { route: RouteEntry | null; ses: Rou
         {route && (
           <span className="mr-auto">
             <Confirm
-              trigger={
-                <Button look="danger" busy={remove.isPending}>
-                  Löschen
-                </Button>
-              }
-              title={`${route.title} löschen?`}
+              trigger={<Button look="danger" busy={remove.isPending}>{t`Löschen`}</Button>}
+              title={t`${route.title} löschen?`}
               text={
                 route.domains.length + route.mailboxes.length > 0
-                  ? `${usage(route)} geht die Post danach wieder direkt von deinem Server raus.`
-                  : 'Mailcow vergisst damit auch die Zugangsdaten.'
+                  ? t`${usage(route)} geht die Post danach wieder direkt von deinem Server raus.`
+                  : t`${server.title} vergisst damit auch die Zugangsdaten.`
               }
-              action="Versandweg löschen"
+              action={t`Versandweg löschen`}
               onConfirm={() =>
                 remove.mutateAsync(undefined).then(() => {
-                  notify('Versandweg gelöscht', route.title)
+                  notify(t`Versandweg gelöscht`, say(route.title))
                   onClose()
                 }, complain)
               }
             />
           </span>
         )}
-        <Button look="quiet" onClick={onClose}>
-          Abbrechen
-        </Button>
+        <Button look="quiet" onClick={onClose}>{t`Abbrechen`}</Button>
         <Button type="submit" look="solid" busy={save.isPending}>
-          {route ? 'Speichern' : 'Versandweg anlegen'}
+          {route ? t`Speichern` : t`Versandweg anlegen`}
         </Button>
       </div>
     </form>
   )
 }
 
-export function RouteDialog({
-  target,
-  ses,
-  onClose,
-}: {
-  target: RouteEntry | 'new' | null
-  ses: RouteOverview['ses']
-  onClose: () => void
-}) {
+export function RouteDialog({ target, stored, onClose }: { target: RouteEntry | 'new' | null; stored: Stored[]; onClose: () => void }) {
   return (
     <Dialog
       open={target !== null}
       onClose={onClose}
-      title={target === 'new' ? 'Versandweg anlegen' : target ? `${target.title} bearbeiten` : ''}
+      title={target === 'new' ? t`Versandweg anlegen` : target ? t`${target.title} bearbeiten` : ''}
     >
-      {target && <RouteForm route={target === 'new' ? null : target} ses={ses} onClose={onClose} />}
+      {target && <RouteForm route={target === 'new' ? null : target} stored={stored} onClose={onClose} />}
     </Dialog>
   )
 }

@@ -1,3 +1,6 @@
+import type { ServiceType } from '../../shared/services.ts'
+import { Recent } from '../lib/recent.ts'
+
 const HOSTS: [string, RegExp][] = [
   ['google', /(^|\.)(google|googlemail|gmail)\.com$/],
   ['microsoft', /(^|\.)(outlook|hotmail|live|msn)\.(com|de)$|(^|\.)mx\.microsoft$/],
@@ -23,10 +26,12 @@ const HOSTS: [string, RegExp][] = [
   ['proofpoint', /(^|\.)(pphosted\.com|ppe-hosted\.com|proofpoint\.com)$/],
   ['hornetsecurity', /(^|\.)(hornetsecurity\.com|antispameurope\.com|hornetdrive\.com)$/],
   ['barracuda', /(^|\.)(barracudanetworks\.com|cudaops\.com)$/],
-  ['ses', /(^|\.)(amazonaws\.com|amazonses\.com)$/],
+  ['ses', /^(inbound|feedback)-smtp\.[a-z0-9-]+\.amazon(aws|ses)\.com$/],
 ]
+const SMARTHOST = /^(smtps?|smtp-?relay|relay)\./
 
 const cache = new Map<string, string | null>()
+const learned = new Recent<string>(5000)
 
 function lookup(name: string): string | null {
   const key = name.toLowerCase().replace(/\.$/, '')
@@ -39,12 +44,24 @@ function lookup(name: string): string | null {
 }
 
 export function detectProvider(relayHost: string | null, domain: string | null): string {
-  const byRelay = relayHost ? lookup(relayHost) : null
-  if (byRelay && byRelay !== 'ses') return byRelay
-  const byDomain = domain ? lookup(domain) : null
-  return byDomain ?? byRelay ?? 'other'
+  const byRelay = relayHost && !SMARTHOST.test(relayHost) ? lookup(relayHost) : null
+  if (byRelay && domain) learned.set(domain, byRelay)
+  return byRelay ?? (domain ? (lookup(domain) ?? learned.get(domain)) : null) ?? 'other'
 }
 
-export function isSesRelay(relayHost: string | null): boolean {
-  return relayHost !== null && lookup(relayHost) === 'ses'
+const GUID = /\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b/i
+const REPLY_IDS: Partial<Record<ServiceType, RegExp>> = {
+  ses: /\bOk ([0-9a-f]{16}-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-\d{6})/i,
+  brevo: /queued as <([^<>\s]+@[^<>\s]+)>/i,
+  sendgrid: /queued as ([\w-]{16,})/i,
+  smtp2go: /\bid=([\w-]{16,40})/i,
+  mailjet: GUID,
+  postmark: GUID,
+  resend: GUID,
+  scaleway: GUID,
+}
+
+export function remoteIdIn(type: ServiceType, reply: string): string | null {
+  const id = REPLY_IDS[type]?.exec(reply)?.[1]
+  return id ? (type === 'ses' || REPLY_IDS[type] === GUID ? id.toLowerCase() : id) : null
 }

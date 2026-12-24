@@ -4,8 +4,10 @@ import { PROVIDERS } from '@shared/providers.ts'
 import { DIRECTIONS, STATUSES, type Direction, type Status } from '@shared/status.ts'
 import type { DeliveryItem } from '@shared/types.ts'
 import { download, usePages } from '../lib/api.ts'
-import { count } from '../lib/format.ts'
+import { plural } from '../lib/format.ts'
+import { say, t } from '../lib/i18n.ts'
 import { useFilters, useRange, type Search } from '../lib/search.ts'
+import { useWays, wayOf } from '../lib/ways.ts'
 import { Button, SearchField, Select, type Option } from '../ui/controls.tsx'
 import { Empty, Loading, Page, Problem, RangePicker } from '../ui/layout.tsx'
 import { complain } from '../ui/overlay.tsx'
@@ -23,31 +25,25 @@ import {
 } from './parts.tsx'
 
 const STATUS_OPTIONS: Option<string>[] = [
-  { value: 'all', label: 'Jeder Status' },
-  { value: 'delivered,relayed', label: 'Zugestellt' },
-  { value: 'deferred,queued,held', label: 'Unterwegs' },
-  { value: 'bounced,expired', label: 'Bounces' },
-  { value: 'rejected,postponed', label: 'Abgewiesen und zurückgestellt' },
-  { value: 'deleted,lost', label: 'Gelöscht oder unbekannt' },
+  { value: 'all', label: t`Jeder Status` },
+  { value: 'delivered,relayed', label: t`Zugestellt` },
+  { value: 'deferred,queued,held', label: t`Unterwegs` },
+  { value: 'bounced,expired', label: t`Bounces` },
+  { value: 'rejected,postponed', label: t`Abgewiesen und zurückgestellt` },
+  { value: 'deleted,lost', label: t`Gelöscht oder unbekannt` },
 ]
 
 const DIRECTION_OPTIONS: Option<string>[] = [
-  { value: 'all', label: 'Jede Richtung' },
-  { value: 'out,forward', label: 'Versand' },
-  { value: 'in', label: 'Empfang' },
-  { value: 'internal', label: 'Intern' },
-  { value: 'system', label: 'Fehlerberichte' },
-]
-
-const VIA_OPTIONS: Option<string>[] = [
-  { value: 'all', label: 'Jeder Weg' },
-  { value: 'mailcow', label: 'Über Mailcow' },
-  { value: 'ses', label: 'Über Amazon SES' },
+  { value: 'all', label: t`Jede Richtung` },
+  { value: 'out,forward', label: t`Versand` },
+  { value: 'in', label: t`Empfang` },
+  { value: 'internal', label: t`Intern` },
+  { value: 'system', label: t`Fehlerberichte` },
 ]
 
 const PROVIDER_OPTIONS: Option<string>[] = [
-  { value: 'all', label: 'Jeder Anbieter' },
-  ...Object.entries(PROVIDERS).map(([value, label]) => ({ value, label })),
+  { value: 'all', label: t`Jeder Anbieter` },
+  ...Object.entries(PROVIDERS).map(([value, label]) => ({ value, label: say(label) })),
 ]
 
 function withCurrent(options: Option<string>[], value: string | undefined, label: (value: string) => string): Option<string>[] {
@@ -90,11 +86,17 @@ export function Messages() {
   const range = useRange()
   const [search, setFilters] = useFilters()
   const [saving, setSaving] = useState(false)
+  const ways = useWays()
   const { q, status, direction, provider, category, kind, via, complaint } = search
   const params = { range, q, status, direction, provider, category, kind, via, complaint }
   const list = usePages<DeliveryItem>('deliveries', params)
   const filtered = Boolean(q || status || direction || provider || category || kind || via || complaint)
   const change = (patch: Search) => setFilters(patch, { replace: true })
+  const viaOptions: Option<string>[] = [
+    { value: 'all', label: t`Jeder Weg` },
+    { value: 'direct', label: t`Direkt vom Mailserver` },
+    ...ways.filter((way) => way.id !== 'server').map((way) => ({ value: way.id, label: way.title })),
+  ]
   const reason = category
     ? (reasonTitle({ category, status: status?.startsWith('rejected') || direction === 'in' ? 'rejected' : 'bounced' }) ?? category)
     : null
@@ -107,12 +109,10 @@ export function Messages() {
 
   return (
     <Page
-      title="Nachrichten"
+      title={t`Nachrichten`}
       actions={
         <>
-          <Button busy={saving} icon={<Download size={14} />} onClick={() => void save()}>
-            CSV
-          </Button>
+          <Button busy={saving} icon={<Download size={14} />} onClick={() => void save()}>{t`CSV`}</Button>
           <RangePicker />
         </>
       }
@@ -121,31 +121,37 @@ export function Messages() {
         <SearchField
           value={q ?? ''}
           onChange={(value) => change({ q: value })}
-          placeholder="Adresse, Betreff, ID, IP oder Serverantwort"
+          placeholder={t`Adresse, Betreff, ID, IP oder Serverantwort`}
           className="w-full sm:w-[340px]"
         />
         <Filter
           field="direction"
-          label="Richtung"
+          label={t`Richtung`}
           search={search}
           onChange={change}
           options={withCurrent(DIRECTION_OPTIONS, direction, names(DIRECTIONS as Record<Direction, string>))}
         />
         <Filter
           field="status"
-          label="Status"
+          label={t`Status`}
           search={search}
           onChange={change}
           options={withCurrent(STATUS_OPTIONS, status, names(STATUSES as Record<Status, { title: string }>))}
         />
         <Filter
           field="provider"
-          label="Anbieter"
+          label={t`Anbieter`}
           search={search}
           onChange={change}
           options={withCurrent(PROVIDER_OPTIONS, provider, (value) => value)}
         />
-        <Filter field="via" label="Versandweg" search={search} onChange={change} options={VIA_OPTIONS} />
+        <Filter
+          field="via"
+          label={t`Versandweg`}
+          search={search}
+          onChange={change}
+          options={withCurrent(viaOptions, via, (value) => wayOf(ways, value).title)}
+        />
         {reason && (
           <Button onClick={() => change({ category: '' })}>
             {reason}
@@ -154,7 +160,7 @@ export function Messages() {
         )}
         {complaint && (
           <Button onClick={() => change({ complaint: '' })}>
-            Nur Beschwerden
+            {t`Nur Beschwerden`}
             <X size={14} />
           </Button>
         )}
@@ -162,12 +168,12 @@ export function Messages() {
           <Button
             look="quiet"
             onClick={() => change({ q: '', status: '', direction: '', provider: '', category: '', kind: '', via: '', complaint: '' })}
-          >
-            Zurücksetzen
-          </Button>
+          >{t`Zurücksetzen`}</Button>
         )}
         {list.total !== null && (
-          <span className="num ml-auto text-sm text-faint">{list.total >= 10_000 ? 'über 10.000' : count(list.total)} Zustellungen</span>
+          <span className="num ml-auto text-sm text-faint">
+            {list.total >= 10_000 ? t`Mehr als 10.000 Zustellungen` : plural(list.total, t`Zustellung`, t`Zustellungen`)}
+          </span>
         )}
       </div>
 
@@ -177,36 +183,32 @@ export function Messages() {
         <Problem error={list.error} retry={() => void list.refetch()} />
       ) : list.items.length === 0 ? (
         <Empty
-          title={filtered ? 'Keine Nachricht passt zu diesen Filtern' : 'Noch keine Nachrichten'}
+          title={filtered ? t`Keine Nachricht passt zu diesen Filtern` : t`Noch keine Nachrichten`}
           action={
             filtered && (
               <Button
                 onClick={() => change({ q: '', status: '', direction: '', provider: '', category: '', kind: '', via: '', complaint: '' })}
-              >
-                Filter zurücksetzen
-              </Button>
+              >{t`Filter zurücksetzen`}</Button>
             )
           }
         >
           {filtered
-            ? 'Wähle einen längeren Zeitraum oder entferne einen Filter.'
-            : 'Sobald Postfix oder Amazon SES etwas verarbeitet, erscheint es hier.'}
+            ? t`Wähle einen längeren Zeitraum oder entferne einen Filter.`
+            : t`Sobald dein Mailserver oder ein Versanddienst etwas verarbeitet, erscheint es hier.`}
         </Empty>
       ) : (
         <div className={list.isPlaceholderData ? 'opacity-50 transition-opacity' : undefined}>
           <Table
             fixed
             dense
-            label="Nachrichten"
+            label={t`Nachrichten`}
             rows={list.items}
             columns={[stackedColumn, statusColumn, timeColumn, senderColumn, rcptColumn, subjectColumn, providerColumn, delayColumn]}
             id={(item) => String(item.id)}
             onOpen={(item) => setFilters({ m: String(item.message) })}
           />
           {list.hasNextPage && (
-            <Button className="mt-6" busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
-              Weitere laden
-            </Button>
+            <Button className="mt-6" busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{t`Weitere laden`}</Button>
           )}
         </div>
       )}

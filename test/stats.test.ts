@@ -8,7 +8,7 @@ const DAY = 24 * HOUR
 const NOW = Date.UTC(2026, 11, 23, 12, 30)
 
 test('beim Verdichten alter Werte geht keine Zustellung verloren', async () => {
-  const relais = openRelais()
+  const relais = await openRelais()
   const { db } = relais.ctx
   for (let age = 0; age < 200; age++) {
     for (const [status, n] of [
@@ -17,20 +17,38 @@ test('beim Verdichten alter Werte geht keine Zustellung verloren', async () => {
     ] as const) {
       for (const offset of [0, 5, 10, 130]) {
         const ts = NOW - age * DAY - offset * 60_000
-        db.run(
+        await db.run(
           "INSERT INTO stats (ts, direction, source, provider, domain, status, category, n, delay_sum) VALUES (?, 'out', 'mailcow', 'google', 'example.com', ?, '', ?, ?)",
           [ts, status, n, n * 1.5],
         )
       }
     }
   }
-  const before = totals(db, 0, NOW + DAY)
-  const rows = db.value<number>('SELECT count(*) FROM stats')!
-  compact(db, NOW)
-  assert.deepEqual(totals(db, 0, NOW + DAY), before)
-  assert.ok(db.value<number>('SELECT count(*) FROM stats')! < rows / 2)
-  compact(db, NOW)
-  assert.deepEqual(totals(db, 0, NOW + DAY), before)
+  const before = await totals(db, 0, NOW + DAY)
+  const rows = (await db.value<number>('SELECT count(*) FROM stats'))!
+  await compact(db, NOW)
+  assert.deepEqual(await totals(db, 0, NOW + DAY), before)
+  assert.ok((await db.value<number>('SELECT count(*) FROM stats'))! < rows / 2)
+  await compact(db, NOW)
+  assert.deepEqual(await totals(db, 0, NOW + DAY), before)
+  await relais.close()
+})
+
+test('alte Messwerte bleiben als Stundenmittel erhalten', async () => {
+  const relais = await openRelais()
+  const { db, gauges } = relais.ctx
+  const old = NOW - 20 * DAY - 30 * 60_000
+  for (const minute of [3, 23, 43]) await gauges.record('host.disk', minute, '', old + minute * 60_000)
+  await gauges.record('host.disk', 50, '', NOW - DAY)
+  await compact(db, NOW)
+  await compact(db, NOW)
+  assert.deepEqual(
+    (await db.all<{ ts: number; value: number }>('SELECT ts, value FROM gauges ORDER BY ts')).map(({ ts, value }) => [ts, value]),
+    [
+      [old, 23],
+      [NOW - DAY, 50],
+    ],
+  )
   await relais.close()
 })
 

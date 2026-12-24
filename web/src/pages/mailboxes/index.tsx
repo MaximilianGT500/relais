@@ -7,7 +7,9 @@ import { useAdmin } from '../../app/session.tsx'
 import { Meter } from '../../charts/small.tsx'
 import { useApi } from '../../lib/api.ts'
 import { ago, bytes, count, percent, plural } from '../../lib/format.ts'
+import { say, t } from '../../lib/i18n.ts'
 import { useFilters, useGo } from '../../lib/search.ts'
+import { useServer } from '../../lib/ways.ts'
 import { Button, SearchField, Select } from '../../ui/controls.tsx'
 import { Empty, Figure, Figures, Loaded, Page, Tabs } from '../../ui/layout.tsx'
 import { Dot } from '../../ui/marks.tsx'
@@ -23,15 +25,15 @@ const zero = <span className="text-faint">0</span>
 const boxColumns = (data: MailboxOverview): Column<MailboxEntry>[] => [
   {
     key: 'address',
-    title: 'Postfach',
-    className: 'w-[26%]',
+    title: t`Postfach`,
+    className: 'w-[26%] max-sm:w-full max-sm:max-w-0',
     render: (box) => (
       <span className="flex items-baseline gap-2.5">
         <Dot inline tone={box.active ? 'ok' : 'off'} />
         <span className="min-w-0">
           <span className="block truncate">{box.address}</span>
           <span className="block truncate text-xs text-faint">
-            {[box.name, box.active ? null : 'ausgeschaltet'].filter(Boolean).join(', ')}
+            {[box.name, box.active ? null : t`ausgeschaltet`].filter(Boolean).join(', ')}
           </span>
         </span>
       </span>
@@ -40,13 +42,13 @@ const boxColumns = (data: MailboxOverview): Column<MailboxEntry>[] => [
   },
   {
     key: 'quota',
-    title: 'Speicher',
+    title: t`Speicher`,
     className: 'w-[20%] max-sm:hidden',
     render: (box) => (
       <span className="block max-w-52">
-        <Meter share={box.quota > 0 ? box.used / box.quota : 0} label={`Speicher von ${box.address}`} />
+        <Meter share={box.quota > 0 ? box.used / box.quota : 0} label={t`Speicher von ${box.address}`} />
         <span className="num mt-1 block text-xs whitespace-nowrap text-faint">
-          {bytes(box.used)} {box.quota > 0 ? `von ${bytes(box.quota)}, ${percent(box.used / box.quota, 0)}` : 'ohne Grenze'}
+          {bytes(box.used)} {box.quota > 0 ? t`von ${bytes(box.quota)}, ${percent(box.used / box.quota, 0)}` : t`ohne Grenze`}
         </span>
       </span>
     ),
@@ -54,14 +56,14 @@ const boxColumns = (data: MailboxOverview): Column<MailboxEntry>[] => [
   },
   {
     key: 'sent',
-    title: 'Gesendet',
+    title: t`Gesendet`,
     align: 'right',
     render: (box) => (box.sent24h ? count(box.sent24h) : zero),
     sort: (box) => box.sent24h,
   },
   {
     key: 'failed',
-    title: 'Bounces',
+    title: t`Bounces`,
     align: 'right',
     className: 'max-md:pr-0',
     render: (box) => (box.failed24h ? <span className="text-fail">{count(box.failed24h)}</span> : zero),
@@ -69,64 +71,64 @@ const boxColumns = (data: MailboxOverview): Column<MailboxEntry>[] => [
   },
   {
     key: 'received',
-    title: 'Empfangen',
+    title: t`Empfangen`,
     align: 'right',
-    className: 'max-md:hidden max-lg:pr-0',
+    className: 'max-md:hidden @max-[44rem]:pr-0',
     render: (box) => (box.received24h ? count(box.received24h) : zero),
     sort: (box) => box.received24h,
   },
   {
     key: 'attacks',
-    title: 'Falsche Anmeldungen',
+    title: t`Falsche Anmeldungen`,
     align: 'right',
-    className: 'max-lg:hidden',
+    className: '@max-[54rem]:hidden',
     render: (box) =>
       box.attacks24h ? <span className={box.attacks24h >= 50 ? 'text-wait' : undefined}>{count(box.attacks24h)}</span> : zero,
     sort: (box) => box.attacks24h,
   },
   {
     key: 'route',
-    title: 'Versandweg',
-    className: 'max-xl:hidden',
+    title: t`Versandweg`,
+    className: '@max-[64rem]:hidden',
     cell: 'text-soft whitespace-nowrap',
     render: (box) => {
       const own = data.routes.find((route) => route.id === box.route)
-      if (own) return routeTitle(own.host)
+      if (own) return say(routeTitle(own.host))
       const home = data.routes.find((route) => route.id === data.domains.find((domain) => domain.name === box.domain)?.route)
-      return <span className="text-faint">{home ? routeTitle(home.host) : 'Direkt'}</span>
+      return <span className="text-faint">{say(home ? routeTitle(home.host) : t`Direkt`)}</span>
     },
   },
   {
     key: 'seen',
-    title: 'Zuletzt benutzt',
+    title: t`Zuletzt benutzt`,
     align: 'right',
-    className: 'max-lg:hidden',
+    className: '@max-[44rem]:hidden',
     cell: 'text-soft whitespace-nowrap',
-    render: (box) => (lastSeen(box) ? ago(lastSeen(box)) : <span className="text-faint">nie</span>),
+    render: (box) => (lastSeen(box) ? ago(lastSeen(box)) : <span className="text-faint">{t`nie`}</span>),
     sort: lastSeen,
   },
 ]
 
 const domainColumns = (data: MailboxOverview): Column<MailDomain>[] => [
-  { key: 'name', title: 'Domain', render: (row) => <span className="font-medium">{row.name}</span>, sort: (row) => row.name },
+  { key: 'name', title: t`Domain`, render: (row) => <span className="font-medium">{row.name}</span>, sort: (row) => row.name },
   {
     key: 'boxes',
-    title: 'Postfächer',
+    title: t`Postfächer`,
     align: 'right',
-    render: (row) => `${count(row.mailboxes)}${row.maxMailboxes ? ` von ${count(row.maxMailboxes)}` : ''}`,
+    render: (row) => (row.maxMailboxes ? t`${count(row.mailboxes)} von ${count(row.maxMailboxes)}` : count(row.mailboxes)),
     sort: (row) => row.mailboxes,
   },
   {
     key: 'aliases',
-    title: 'Aliasse',
+    title: t`Aliasse`,
     align: 'right',
     className: 'max-sm:pr-0',
-    render: (row) => `${count(row.aliases)}${row.maxAliases ? ` von ${count(row.maxAliases)}` : ''}`,
+    render: (row) => (row.maxAliases ? t`${count(row.aliases)} von ${count(row.maxAliases)}` : count(row.aliases)),
     sort: (row) => row.aliases,
   },
   {
     key: 'messages',
-    title: 'Nachrichten',
+    title: t`Nachrichten`,
     align: 'right',
     className: 'max-md:hidden',
     render: (row) => count(row.messages),
@@ -134,20 +136,20 @@ const domainColumns = (data: MailboxOverview): Column<MailDomain>[] => [
   },
   {
     key: 'bytes',
-    title: 'Belegt',
+    title: t`Belegt`,
     align: 'right',
     className: 'max-sm:hidden max-lg:pr-0',
-    render: (row) => `${bytes(row.bytes)}${row.quota ? `, vergeben bis ${bytes(row.quota)}` : ''}`,
+    render: (row) => (row.quota ? t`${bytes(row.bytes)}, vergeben bis ${bytes(row.quota)}` : bytes(row.bytes)),
     sort: (row) => row.bytes,
   },
   {
     key: 'route',
-    title: 'Versandweg',
+    title: t`Versandweg`,
     className: 'max-lg:hidden',
     cell: 'text-soft',
     render: (row) => {
       const route = data.routes.find((entry) => entry.id === row.route)
-      return route ? routeTitle(route.host) : 'Direkt'
+      return say(route ? routeTitle(route.host) : t`Direkt`)
     },
   },
   {
@@ -156,23 +158,41 @@ const domainColumns = (data: MailboxOverview): Column<MailDomain>[] => [
     align: 'right',
     className: 'max-lg:hidden',
     cell: 'text-soft',
-    render: (row) => (row.dkim ? `${row.dkim.length} Bit` : <span className="text-fail">fehlt</span>),
+    render: (row) => (row.dkim[0] ? keyLength(row.dkim[0].length) : <span className="text-fail">{t`fehlt`}</span>),
   },
 ]
 
-function Summary({ data }: { data: MailboxOverview }) {
+const keyLength = (length: string) => (/^\d+$/.test(length) ? t`${length} Bit` : length)
+
+const DETAILS = ['seen', 'messages']
+const withDetails = <T,>(columns: Column<T>[], detailed: boolean) =>
+  detailed ? columns : columns.filter((column) => !DETAILS.includes(column.key))
+
+function Summary({ data, detailed }: { data: MailboxOverview; detailed: boolean }) {
   const tight = data.mailboxes.filter((box) => box.quota > 0 && box.used / box.quota >= 0.9).length
   const idle = data.mailboxes.filter((box) => box.active && Date.now() - lastSeen(box) > 90 * 86_400_000).length
   return (
     <Figures className="pb-10">
-      <Figure label="Postfächer" value={count(data.mailboxes.length)} note={`In ${plural(data.domains.length, 'Domain', 'Domains')}`} />
       <Figure
-        label="Belegt"
-        value={bytes(data.mailboxes.reduce((sum, box) => sum + box.used, 0))}
-        note={`${count(data.mailboxes.reduce((sum, box) => sum + box.messages, 0))} Nachrichten`}
+        label={t`Postfächer`}
+        value={count(data.mailboxes.length)}
+        note={t`In ${plural(data.domains.length, t`Domain`, t`Domains`)}`}
       />
-      <Figure label="Fast voll" value={count(tight)} tone={tight > 0 ? 'wait' : undefined} note="Über 90 % belegt" />
-      <Figure label="Ungenutzt" value={count(idle)} note="Seit 90 Tagen kein Zugriff" />
+      <Figure
+        label={t`Belegt`}
+        value={bytes(data.mailboxes.reduce((sum, box) => sum + box.used, 0))}
+        note={
+          detailed
+            ? plural(
+                data.mailboxes.reduce((sum, box) => sum + box.messages, 0),
+                t`Nachricht`,
+                t`Nachrichten`,
+              )
+            : undefined
+        }
+      />
+      <Figure label={t`Fast voll`} value={count(tight)} tone={tight > 0 ? 'wait' : undefined} note={t`Über 90 % belegt`} />
+      {detailed && <Figure label={t`Ungenutzt`} value={count(idle)} note={t`Seit 90 Tagen kein Zugriff`} />}
     </Figures>
   )
 }
@@ -181,6 +201,7 @@ type Editing = { box: MailboxEntry | null }
 
 function Content({ data, creating, setCreating }: { data: MailboxOverview; creating: boolean; setCreating: (open: boolean) => void }) {
   const admin = useAdmin()
+  const detailed = useServer().can('mailbox_details')
   const go = useGo()
   const [search, setFilters] = useFilters()
   const [editing, setEditing] = useState<Editing | null>(null)
@@ -188,7 +209,11 @@ function Content({ data, creating, setCreating }: { data: MailboxOverview; creat
   const { q, domain } = search
   const view = ['aliases', 'domains'].includes(search.view ?? '') ? search.view! : 'mailboxes'
   if (data.at === null)
-    return <Empty title="Noch keine Postfächer bekannt">Verbinde Mailcow in den Einstellungen, dann erscheinen sie hier.</Empty>
+    return (
+      <Empty
+        title={t`Noch keine Postfächer bekannt`}
+      >{t`Verbinde deinen Mailserver in den Einstellungen, dann erscheinen sie hier.`}</Empty>
+    )
   const text = q?.toLowerCase()
   const editable = admin && data.writable !== false
   const boxes = data.mailboxes.filter(
@@ -206,15 +231,15 @@ function Content({ data, creating, setCreating }: { data: MailboxOverview; creat
   }
   return (
     <>
-      <Summary data={data} />
+      <Summary data={data} detailed={detailed} />
       {admin && <ReadOnlyHint writable={data.writable} />}
       <Tabs
         value={view}
         onChange={(next) => setFilters({ view: next === 'mailboxes' ? '' : next, q: '' }, { replace: true })}
         tabs={[
-          { value: 'mailboxes', label: 'Postfächer', count: data.mailboxes.length },
-          { value: 'aliases', label: 'Aliasse', count: data.aliases.length },
-          { value: 'domains', label: 'Domains', count: data.domains.length },
+          { value: 'mailboxes', label: t`Postfächer`, count: data.mailboxes.length },
+          { value: 'aliases', label: t`Aliasse`, count: data.aliases.length },
+          { value: 'domains', label: t`Domains`, count: data.domains.length },
         ]}
       />
       {view !== 'domains' && (
@@ -223,27 +248,27 @@ function Content({ data, creating, setCreating }: { data: MailboxOverview; creat
             key={view}
             value={q ?? ''}
             onChange={(value) => setFilters({ q: value }, { replace: true })}
-            placeholder={view === 'aliases' ? 'Alias suchen' : 'Postfach suchen'}
+            placeholder={view === 'aliases' ? t`Alias suchen` : t`Postfach suchen`}
             className="w-full sm:w-64"
           />
           <Select
-            label="Domain"
+            label={t`Domain`}
             value={domain ?? 'all'}
             onChange={(value) => setFilters({ domain: value === 'all' ? '' : value }, { replace: true })}
-            options={[{ value: 'all', label: 'Alle Domains' }, ...data.domains.map((row) => ({ value: row.name, label: row.name }))]}
+            options={[{ value: 'all', label: t`Alle Domains` }, ...data.domains.map((row) => ({ value: row.name, label: row.name }))]}
           />
-          {view === 'mailboxes' && <span className="text-sm text-faint sm:ml-2">Zahlen der letzten 24 Stunden</span>}
+          {view === 'mailboxes' && <span className="text-sm text-faint sm:ml-2">{t`Zahlen der letzten 24 Stunden`}</span>}
         </div>
       )}
       {view === 'mailboxes' &&
         (boxes.length === 0 ? (
-          <Empty title="Kein Postfach passt zu dieser Suche" />
+          <Empty title={t`Kein Postfach passt zu dieser Suche`} />
         ) : (
           <Table
             dense
-            label="Postfächer"
+            label={t`Postfächer`}
             rows={boxes}
-            columns={boxColumns(data)}
+            columns={withDetails(boxColumns(data), detailed)}
             id={(box) => box.address}
             onOpen={(box) => (editable ? setEditing({ box }) : go('/nachrichten', { q: box.address }))}
           />
@@ -263,15 +288,15 @@ function Content({ data, creating, setCreating }: { data: MailboxOverview; creat
         <div className="pt-6">
           <Table
             dense
-            label="Domains in Mailcow"
+            label={t`Domains im Mailserver`}
             rows={data.domains}
-            columns={domainColumns(data)}
+            columns={withDetails(domainColumns(data), detailed)}
             id={(row) => row.name}
             onOpen={(row) => setFilters({ domain: row.name, view: '' })}
           />
         </div>
       )}
-      <Drawer open={drawer !== null} onClose={close} title={drawer?.box ? 'Postfach bearbeiten' : 'Postfach anlegen'}>
+      <Drawer open={drawer !== null} onClose={close} title={drawer?.box ? t`Postfach bearbeiten` : t`Postfach anlegen`}>
         {drawer && <MailboxForm key={drawer.box?.address ?? 'new'} box={drawer.box} data={data} domain={domain ?? ''} onClose={close} />}
       </Drawer>
     </>
@@ -287,11 +312,11 @@ export function Mailboxes() {
   const editable = admin && data !== undefined && data.at !== null && data.writable !== false && search.view !== 'domains'
   return (
     <Page
-      title="Postfächer"
+      title={t`Postfächer`}
       actions={
         editable && (
           <Button look="solid" icon={<Plus size={14} />} onClick={() => setCreating(true)}>
-            {search.view === 'aliases' ? 'Alias anlegen' : 'Postfach anlegen'}
+            {search.view === 'aliases' ? t`Alias anlegen` : t`Postfach anlegen`}
           </Button>
         )
       }

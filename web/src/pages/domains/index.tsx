@@ -7,6 +7,7 @@ import type { DomainOverview } from '@shared/views.ts'
 import { useAdmin } from '../../app/session.tsx'
 import { send, useApi, useSend } from '../../lib/api.ts'
 import { ago, plural } from '../../lib/format.ts'
+import { say, t } from '../../lib/i18n.ts'
 import { useFilters } from '../../lib/search.ts'
 import { Button, Tip } from '../../ui/controls.tsx'
 import { Empty, Loaded, Page, Section, Tabs } from '../../ui/layout.tsx'
@@ -35,12 +36,10 @@ function Matrix({
 }) {
   return (
     <div className="relative -mx-4 overflow-x-auto px-4 lg:-mx-3 lg:px-3">
-      <table className="w-full min-w-[760px] text-sm" aria-label="DNS-Prüfungen je Domain">
+      <table className="w-full min-w-[700px] text-sm" aria-label={t`DNS-Prüfungen je Domain`}>
         <thead>
           <tr>
-            <th scope="col" className="border-b border-line pr-5 pb-2 text-left font-normal text-faint">
-              Domain
-            </th>
+            <th scope="col" className="border-b border-line pr-5 pb-2 text-left font-normal text-faint">{t`Domain`}</th>
             {MATRIX.map((entry) => (
               <th key={entry.id} scope="col" className="w-[9%] border-b border-line pb-2 text-center font-normal text-faint">
                 <Tip text={entry.hint}>
@@ -64,8 +63,9 @@ function Matrix({
                     {report.domain}
                     {(place?.hoster || place?.account) && (
                       <span className="block text-xs font-normal text-faint">
-                        DNS bei {place.hoster?.title ?? place.account?.name}
-                        {place.account && place.delegated ? '' : ', nicht verbunden'}
+                        {place.account && place.delegated
+                          ? t`DNS bei ${place.hoster?.title ?? place.account.name}`
+                          : t`DNS bei ${place.hoster?.title ?? place.account?.name}, nicht verbunden`}
                       </span>
                     )}
                   </button>
@@ -74,7 +74,7 @@ function Matrix({
                   const check = report.checks.find((candidate) => candidate.id === entry.id)
                   return (
                     <td key={entry.id} className="border-b border-line text-center align-middle">
-                      <Tip text={check?.summary ?? 'Noch nicht geprüft'}>
+                      <Tip text={say(check?.summary ?? t`Noch nicht geprüft`)}>
                         <span className="inline-flex p-2">
                           <CheckMark state={check?.state ?? 'unknown'} />
                         </span>
@@ -101,40 +101,35 @@ function HostLine({ place, onConnect }: { place: DomainHosting | null; onConnect
   let action: ReactNode = null
   if (account && delegated) {
     state = 'ok'
-    text = (
-      <>
-        Verbunden mit {account.name}, Zone {zone}. Änderungen kannst du direkt hier machen.
-      </>
-    )
+    text = t`Verbunden mit ${account.name}, Zone ${zone}. Änderungen kannst du direkt hier machen.`
   } else if (account) {
     state = 'warn'
-    text = (
-      <>
-        {account.name} kennt die Zone {zone}, für die Domain sind aber{' '}
-        {nameservers.length === 0 ? 'noch keine Nameserver' : `andere Nameserver (${servers})`} eingetragen. Die Einträge dort wirken erst,
-        wenn du die Nameserver beim Registrar umstellst.
-      </>
-    )
+    text =
+      nameservers.length === 0
+        ? t`${account.name} kennt die Zone ${zone}, für die Domain sind aber noch keine Nameserver eingetragen. Die Einträge dort wirken erst, wenn du die Nameserver beim Registrar umstellst.`
+        : t`${account.name} kennt die Zone ${zone}, für die Domain sind aber andere Nameserver eingetragen (${servers}). Die Einträge dort wirken erst, wenn du die Nameserver beim Registrar umstellst.`
   } else if (nameservers.length === 0) {
     state = zone === null ? 'info' : 'warn'
     text =
       zone === null
-        ? 'Die Nameserver dieser Domain ließen sich noch nicht abfragen.'
-        : 'Für diese Domain sind keine Nameserver eingetragen. Vielleicht ist sie nicht mehr registriert.'
+        ? t`Die Nameserver dieser Domain ließen sich noch nicht abfragen.`
+        : t`Für diese Domain sind keine Nameserver eingetragen. Vielleicht ist sie nicht mehr registriert.`
   } else if (hoster?.provider) {
-    text = <>Die Einträge liegen bei {hoster.title}. Verbinde den Anbieter, dann änderst du sie direkt hier.</>
-    action = <Button onClick={() => onConnect({ provider: hoster.provider })}>{DNS_PROVIDERS[hoster.provider].title} verbinden</Button>
+    text = <>{t`Die Einträge liegen bei ${hoster.title}. Verbinde den Anbieter, dann änderst du sie direkt hier.`}</>
+    action = (
+      <Button onClick={() => onConnect({ provider: hoster.provider })}>{t`${DNS_PROVIDERS[hoster.provider].title} verbinden`}</Button>
+    )
   } else if (hoster) {
-    text = <>Die Einträge liegen bei {hoster.title}. Dafür gibt es hier keine Anbindung, du trägst sie dort selbst ein.</>
+    text = <>{t`Die Einträge liegen bei ${hoster.title}. Dafür gibt es hier keine Anbindung, du trägst sie dort selbst ein.`}</>
   } else {
-    text = <>Diesen DNS-Anbieter kennt Relais nicht. Die Nameserver heißen {servers}.</>
-    action = <Button onClick={() => onConnect({ provider: null })}>Anbieter verbinden</Button>
+    text = <>{t`Diesen DNS-Anbieter kennt Relais nicht. Die Nameserver heißen ${servers}.`}</>
+    action = <Button onClick={() => onConnect({ provider: null })}>{t`Anbieter verbinden`}</Button>
   }
   return (
     <div className="mb-5 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm">
-      <p className="flex max-w-prose items-start gap-2.5 text-soft">
+      <p className="flex max-w-prose min-w-0 items-start gap-2.5 text-soft">
         <CheckMark state={state} className="mt-1" />
-        <span className="min-w-0 break-words">{text}</span>
+        <span className="min-w-0">{text}</span>
       </p>
       {admin && action}
     </div>
@@ -143,9 +138,9 @@ function HostLine({ place, onConnect }: { place: DomainHosting | null; onConnect
 
 function Server({ report, actions }: { report: ServerReport; actions: CheckActions }) {
   return (
-    <Section title="Mailserver" note={report.hostname}>
+    <Section title={t`Mailserver`} note={report.hostname}>
       <div className="border-t border-line">
-        <div className="grid gap-x-6 gap-y-1 border-b border-line py-4 md:grid-cols-[168px_minmax(0,1fr)]">
+        <div className="grid grid-cols-1 gap-x-6 gap-y-1 border-b border-line py-4 md:grid-cols-[168px_minmax(0,1fr)]">
           <div className="flex items-baseline gap-2.5">
             <span className="relative top-px">
               <CheckMark
@@ -156,27 +151,27 @@ function Server({ report, actions }: { report: ServerReport; actions: CheckActio
               />
             </span>
             <span>
-              <span className="font-medium">Reverse DNS</span>
-              <span className="block text-xs text-faint">Name, unter dem andere Server deine IP kennen</span>
+              <span className="font-medium">{t`Reverse DNS`}</span>
+              <span className="block text-xs text-faint">{t`Name, unter dem andere Server deine IP kennen`}</span>
             </span>
           </div>
           <div className="min-w-0 max-md:pl-[22px]">
-            {report.addresses.length === 0 && <p className="text-soft">Noch keine IP-Adresse bekannt</p>}
+            {report.addresses.length === 0 && <p className="text-soft">{t`Noch keine IP-Adresse bekannt`}</p>}
             <ul>
               {report.addresses.map((address) => (
                 <li key={address.ip} className="py-1 first:pt-0">
                   <span className="num">{address.ip}</span>
                   <span className="block text-sm text-soft">
-                    {address.summary}
-                    {address.names.length > 0 && address.state !== 'ok' ? `. Eingetragen ist ${address.names.join(', ')}.` : ''}
+                    {say(address.summary)}
+                    {address.names.length > 0 && address.state !== 'ok' && (
+                      <span className="block">{t`Eingetragen ist ${address.names.join(', ')}`}</span>
+                    )}
                   </span>
                 </li>
               ))}
             </ul>
             {report.addresses.some((address) => address.state === 'fail' || address.state === 'warn') && (
-              <p className="mt-1 text-sm text-soft">
-                Reverse DNS stellst du beim Hoster des Servers ein, nicht beim DNS-Anbieter der Domain.
-              </p>
+              <p className="mt-1 text-sm text-soft">{t`Reverse DNS stellst du beim Hoster des Servers ein, nicht beim DNS-Anbieter der Domain.`}</p>
             )}
           </div>
         </div>
@@ -202,10 +197,9 @@ function Content({ data }: { data: DomainOverview }) {
   const check = useSend((domain: string) => send('POST', 'domains/check', { domain }), ['domains', 'badges'])
   if (data.domains.length === 0)
     return (
-      <Empty title="Noch keine Domains">
-        Verbinde Mailcow, dann übernimmt Relais deine Domains von selbst. Du kannst sie auch in den Einstellungen unter „DNS und
-        Blocklisten“ eintragen.
-      </Empty>
+      <Empty
+        title={t`Noch keine Domains`}
+      >{t`Verbinde deinen Mailserver, dann übernimmt Relais deine Domains von selbst. Du kannst sie auch in den Einstellungen unter „DNS und Blocklisten“ eintragen.`}</Empty>
     )
   const wanted = search.domain ?? neediest
   const active = data.domains.find((report) => report.domain === wanted) ?? data.domains[0]!
@@ -214,7 +208,7 @@ function Content({ data }: { data: DomainOverview }) {
   const sorted = CHECKS.map((entry) => active.checks.find((candidate) => candidate.id === entry.id)).filter((entry) => entry !== undefined)
   const actions: CheckActions = {
     hosting: data.hosting,
-    mailcow: data.mailcow.includes(domain) && data.writable !== false,
+    hosted: data.hosted.includes(domain) && data.writable !== false,
     onEdit: (edits, title, note) => setChange({ edits, title, note }),
     onSpread: setSpread,
   }
@@ -243,22 +237,20 @@ function Content({ data }: { data: DomainOverview }) {
       <Section
         className="mt-12"
         title={domain}
-        note={active.at ? `Geprüft ${ago(active.at)}` : 'Noch nicht geprüft'}
+        note={active.at ? t`Geprüft ${ago(active.at)}` : t`Noch nicht geprüft`}
         actions={
           admin && (
             <>
               <Button
                 icon={<RefreshCw size={13} />}
                 busy={check.isPending}
-                onClick={() => check.mutate(domain, { onSuccess: () => notify('Neu geprüft', domain), onError: complain })}
-              >
-                Neu prüfen
-              </Button>
+                onClick={() => check.mutate(domain, { onSuccess: () => notify(t`Neu geprüft`, domain), onError: complain })}
+              >{t`Neu prüfen`}</Button>
               {repairs.length > 0 && (
                 <Button look={urgent > 0 ? 'solid' : 'line'} onClick={() => setRepairing(true)}>
                   {urgent > 0
-                    ? `${plural(urgent, 'Eintrag', 'Einträge')} korrigieren`
-                    : `${plural(repairs.length, 'Empfehlung', 'Empfehlungen')} ansehen`}
+                    ? t`${plural(urgent, t`DNS-Eintrag`, t`DNS-Einträge`)} korrigieren`
+                    : t`${plural(repairs.length, t`Empfehlung`, t`Empfehlungen`)} ansehen`}
                 </Button>
               )}
             </>
@@ -270,14 +262,14 @@ function Content({ data }: { data: DomainOverview }) {
           value={view}
           onChange={(next) => setFilters({ view: next === 'checks' ? '' : next }, { replace: true })}
           tabs={[
-            { value: 'checks', label: 'Prüfung' },
-            { value: 'zone', label: 'Zone' },
-            { value: 'history', label: 'Verlauf', count: edits.length + changes.length },
+            { value: 'checks', label: t`Prüfung` },
+            { value: 'zone', label: t`Zone` },
+            { value: 'history', label: t`Verlauf`, count: edits.length + changes.length },
           ]}
         />
         {view === 'checks' &&
           (sorted.length === 0 ? (
-            <Empty title="Die erste Prüfung läuft noch" />
+            <Empty title={t`Die erste Prüfung läuft noch`} />
           ) : (
             sorted.map((entry) => <CheckRow key={entry.id} check={entry} domain={domain} actions={actions} />)
           ))}
@@ -286,9 +278,9 @@ function Content({ data }: { data: DomainOverview }) {
             {place?.account ? (
               <Zone key={domain} domain={domain} place={place} hostname={data.server?.hostname ?? ''} />
             ) : (
-              <Empty title="Die Zone ist noch nicht zu sehen">
-                Mit einer Verbindung zum DNS-Anbieter siehst du hier alle Einträge der Domain und kannst sie ändern.
-              </Empty>
+              <Empty
+                title={t`Die Zone ist noch nicht zu sehen`}
+              >{t`Mit einer Verbindung zum DNS-Anbieter siehst du hier alle Einträge der Domain und kannst sie ändern.`}</Empty>
             )}
           </div>
         )}
@@ -296,7 +288,7 @@ function Content({ data }: { data: DomainOverview }) {
           <History edits={edits} changes={changes} hosting={data.hosting} onEdit={(next, title) => setChange({ edits: next, title })} />
         )}
       </Section>
-      {data.server && view === 'checks' && <Server report={data.server} actions={{ ...actions, mailcow: false }} />}
+      {data.server && view === 'checks' && <Server report={data.server} actions={{ ...actions, hosted: false }} />}
       <RepairDialog open={repairing} repairs={repairs} elsewhere={elsewhere} onClose={() => setRepairing(false)} />
       <ChangeDialog edits={change?.edits ?? null} title={change?.title ?? ''} note={change?.note} onClose={() => setChange(null)} />
       <SpreadDialog target={spread} onClose={() => setSpread(null)} />
@@ -308,7 +300,7 @@ function Content({ data }: { data: DomainOverview }) {
 export function Domains() {
   const domains = useApi<DomainOverview>('domains')
   return (
-    <Page title="Domains">
+    <Page title={t`Domains`}>
       <Loaded query={domains}>{(data) => <Content data={data} />}</Loaded>
     </Page>
   )

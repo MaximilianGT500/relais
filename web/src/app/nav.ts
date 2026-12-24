@@ -1,57 +1,77 @@
 import type { Badges } from '@shared/views.ts'
+import { t } from '../lib/i18n.ts'
 
 export interface NavItem {
   to: string
   title: string
   words?: string
+  shown?: (badges: Badges) => boolean
   badge?: (badges: Badges) => number
   urgent?: boolean
 }
 
 export const NAV: NavItem[][] = [
   [
-    { to: '/', title: 'Übersicht', words: 'start dashboard' },
-    { to: '/nachrichten', title: 'Nachrichten', words: 'zustellungen mails suche' },
-    { to: '/bounces', title: 'Bounces', words: 'rückläufer fehler', badge: (badges) => badges.bounces, urgent: true },
-    { to: '/warteschlange', title: 'Warteschlange', words: 'queue postfix', badge: (badges) => badges.queue },
-    { to: '/anbieter', title: 'Anbieter', words: 'google microsoft gmx zustellrate' },
+    { to: '/', title: t`Übersicht`, words: t`start dashboard` },
+    { to: '/nachrichten', title: t`Nachrichten`, words: t`zustellungen mails suche` },
+    { to: '/bounces', title: t`Bounces`, words: t`rückläufer fehler`, badge: (badges) => badges.bounces, urgent: true },
+    { to: '/empfaenger', title: t`Empfänger`, words: t`adresse verteiler sperrliste` },
+    { to: '/warteschlange', title: t`Warteschlange`, words: t`queue postfix`, badge: (badges) => badges.queue },
+    { to: '/anbieter', title: t`Anbieter|mehrere`, words: t`google microsoft gmx zustellrate` },
   ],
   [
-    { to: '/rspamd', title: 'Rspamd', words: 'spam filter symbole' },
-    { to: '/quarantaene', title: 'Quarantäne', words: 'spam freigeben', badge: (badges) => badges.quarantine },
-    { to: '/ses', title: 'Amazon SES', words: 'aws versand ruf sperrliste' },
+    {
+      to: '/rspamd',
+      title: 'Rspamd',
+      words: t`spam filter symbole`,
+      shown: ({ server, rspamd }) => server.features.includes('rspamd') || rspamd,
+    },
+    {
+      to: '/quarantaene',
+      title: t`Quarantäne`,
+      words: t`spam freigeben`,
+      badge: (badges) => badges.quarantine,
+      shown: ({ server }) => server.features.includes('quarantine'),
+    },
+    {
+      to: '/versand',
+      title: t`Versanddienste`,
+      words: t`amazon ses aws brevo scaleway mailgun mailjet postmark sendgrid resend ruf sperrliste kontingent`,
+    },
   ],
   [
-    { to: '/domains', title: 'Domains', words: 'dns spf dkim dmarc zone einträge nameserver cloudflare' },
-    { to: '/blocklisten', title: 'Blocklisten', words: 'blacklist spamhaus' },
-    { to: '/berichte', title: 'Berichte', words: 'dmarc tls report' },
+    { to: '/domains', title: t`Domains`, words: t`dns spf dkim dmarc zone einträge nameserver cloudflare` },
+    { to: '/blocklisten', title: t`Blocklisten`, words: t`blacklist spamhaus` },
+    { to: '/berichte', title: t`Berichte`, words: t`dmarc tls report` },
   ],
   [
-    { to: '/postfaecher', title: 'Postfächer', words: 'speicher quota alias aliasse passwort' },
-    { to: '/versandwege', title: 'Versandwege', words: 'relay relayhost transport senderabhängig smarthost ses mailgun' },
-    { to: '/dienste', title: 'Dienste', words: 'server ports zertifikate container fail2ban' },
-    { to: '/protokolle', title: 'Protokolle', words: 'logs' },
+    { to: '/postfaecher', title: t`Postfächer`, words: t`speicher quota alias aliasse passwort` },
+    { to: '/versandwege', title: t`Versandwege`, words: t`relay relayhost transport senderabhängig smarthost` },
+    { to: '/dienste', title: t`Dienste`, words: t`server ports zertifikate container fail2ban` },
+    { to: '/protokolle', title: t`Protokolle`, words: t`logs` },
   ],
   [
-    { to: '/alarme', title: 'Alarme', words: 'regeln kanäle discord telegram', badge: (badges) => badges.incidents, urgent: true },
-    { to: '/einstellungen', title: 'Einstellungen', words: 'verbindungen konto zugänge' },
+    { to: '/alarme', title: t`Alarme`, words: t`regeln kanäle discord telegram`, badge: (badges) => badges.incidents, urgent: true },
+    { to: '/einstellungen', title: t`Einstellungen`, words: t`verbindungen konto zugänge` },
   ],
 ]
 
 export const PAGES = NAV.flat()
 
+export const pageFor = (pathname: string) =>
+  PAGES.find((page) => page.to === pathname) ?? PAGES.find((page) => page.to !== '/' && pathname.startsWith(`${page.to}/`))
+
 export const SECTIONS: { id: string; title: string; words?: string }[] = [
-  { id: 'mailcow', title: 'Mailcow', words: 'api schlüssel' },
-  { id: 'rspamd', title: 'Rspamd', words: 'passwort controller' },
-  { id: 'ses', title: 'Amazon SES', words: 'aws iam sns sqs' },
-  { id: 'dns', title: 'DNS-Anbieter', words: 'cloudflare hetzner ionos netcup inwx token zone' },
-  { id: 'checks', title: 'DNS und Blocklisten', words: 'hostname selektor' },
-  { id: 'reports', title: 'DMARC-Postfach', words: 'imap' },
-  { id: 'roundtrip', title: 'Testnachricht', words: 'rundlauf smtp' },
-  { id: 'notices', title: 'Benachrichtigungen', words: 'adresse tagesbericht digest link' },
-  { id: 'sources', title: 'Datenquellen', words: 'abfrage status' },
-  { id: 'data', title: 'Daten und Speicher', words: 'aufbewahrung datenschutz' },
-  { id: 'access', title: 'Zugänge', words: 'benutzer rollen token' },
-  { id: 'account', title: 'Mein Konto', words: 'passwort zwei-faktor totp' },
-  { id: 'audit', title: 'Änderungsverlauf', words: 'audit' },
+  { id: 'server', title: t`Mailserver`, words: t`mailcow stalwart api schlüssel` },
+  { id: 'rspamd', title: 'Rspamd', words: t`passwort controller` },
+  { id: 'dns', title: t`DNS-Anbieter`, words: t`cloudflare hetzner ionos netcup inwx token zone` },
+  { id: 'checks', title: t`DNS und Blocklisten`, words: t`hostname selektor` },
+  { id: 'reports', title: t`DMARC-Postfach`, words: t`imap` },
+  { id: 'roundtrip', title: t`Testnachricht`, words: t`rundlauf smtp` },
+  { id: 'notices', title: t`Benachrichtigungen`, words: t`adresse tagesbericht digest link` },
+  { id: 'sources', title: t`Datenquellen`, words: t`abfrage status` },
+  { id: 'data', title: t`Daten und Speicher`, words: t`aufbewahrung datenschutz` },
+  { id: 'access', title: t`Zugänge`, words: t`benutzer rollen token` },
+  { id: 'account', title: t`Mein Konto`, words: t`passwort zwei-faktor totp` },
+  { id: 'audit', title: t`Änderungsverlauf`, words: t`audit` },
 ]

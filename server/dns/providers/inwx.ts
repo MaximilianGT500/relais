@@ -1,4 +1,5 @@
 import { canonical, type PlannedSet } from '../../../shared/records.ts'
+import { m } from '../../../shared/speech.ts'
 import { totpCode } from '../../lib/crypto.ts'
 import {
   DnsApiError,
@@ -59,19 +60,19 @@ export class InwxClient extends DnsHttp implements DnsClient {
     })
     const cookies = [headers['set-cookie'] ?? []].flat().map((entry) => entry.split(';')[0]!)
     if (cookies.length > 0) this.#cookie = cookies.join('; ')
-    if (!body) throw new DnsApiError('INWX antwortet nicht im erwarteten Format')
+    if (!body) throw new DnsApiError(m`INWX antwortet nicht im erwarteten Format`)
     return body
   }
 
   async #open() {
     this.#cookie = null
     const answer = await this.#post<{ tfa?: string }>('account.login', { ...this.#login, lang: 'de' })
-    if (answer.code !== 1000) throw new DnsApiError('INWX akzeptiert Benutzer oder Passwort nicht', 401)
+    if (answer.code !== 1000) throw new DnsApiError(m`INWX akzeptiert Benutzer oder Passwort nicht`, 401)
     if (!answer.resData?.tfa || answer.resData.tfa === '0') return
-    if (!this.#secret) throw new DnsApiError('Bei INWX ist die Zwei-Faktor-Anmeldung an. Trage den geheimen Schlüssel dafür ein.', 401)
+    if (!this.#secret) throw new DnsApiError(m`Bei INWX ist die Zwei-Faktor-Anmeldung an. Trage den geheimen Schlüssel dafür ein.`, 401)
     const unlocked = await this.#post('account.unlock', { tan: totpCode(this.#secret, Math.floor(Date.now() / 30_000)) })
     if (unlocked.code !== 1000)
-      throw new DnsApiError('INWX lehnt den Einmalcode ab. Prüfe den geheimen Schlüssel und die Uhrzeit des Servers.', 401)
+      throw new DnsApiError(m`INWX lehnt den Einmalcode ab. Prüfe den geheimen Schlüssel und die Uhrzeit des Servers.`, 401)
   }
 
   async #ask<T>(method: string, params: Record<string, unknown>, repeat = true): Promise<T> {
@@ -81,7 +82,7 @@ export class InwxClient extends DnsHttp implements DnsClient {
       this.#cookie = null
       return this.#ask(method, params, false)
     }
-    if (answer.code >= 2000) throw new DnsApiError(`INWX meldet: ${answer.reason || answer.msg}`)
+    if (answer.code >= 2000) throw new DnsApiError(m`INWX meldet: ${answer.reason || answer.msg}`)
     return answer.resData as T
   }
 

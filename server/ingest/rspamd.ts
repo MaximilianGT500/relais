@@ -1,5 +1,5 @@
 import { shortHash } from '../lib/crypto.ts'
-import { BUCKET, type Ledger } from './ledger.ts'
+import { BUCKET, domainOf, type Ledger } from './ledger.ts'
 import { linkScan } from './postfix.ts'
 
 export interface HistoryRow {
@@ -40,12 +40,16 @@ export class RspamdIngest {
     this.#options = options
   }
 
-  ingest(rows: HistoryRow[]): number {
+  async ingest(rows: HistoryRow[]): Promise<number> {
     const ordered = rows.filter((row) => Number.isFinite(row?.unix_time)).sort((a, b) => a.unix_time - b.unix_time)
-    return this.#ledger.batch(() => ordered.reduce((sum, row) => sum + (this.#insert(row) ? 1 : 0), 0))
+    return this.#ledger.batch(async () => {
+      let added = 0
+      for (const row of ordered) if (await this.#insert(row)) added++
+      return added
+    })
   }
 
-  #insert(row: HistoryRow): boolean {
+  async #insert(row: HistoryRow): Promise<boolean> {
     const db = this.#ledger.db
     const messageId = known(row['message-id'])?.replace(/^<|>$/g, '') ?? null
     const rcpt = [row.rcpt_smtp?.length ? row.rcpt_smtp : (row.rcpt_mime ?? [])].flat().map((value) => value.toLowerCase())
@@ -59,9 +63,11 @@ export class RspamdIngest {
       })
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     const user = known(row.user)?.toLowerCase() ?? null
-    const inserted = db.run(
-      `INSERT OR IGNORE INTO scans (hash, message_id, at, action, score, required, sender, from_header, rcpt, ip, user, subject, size, duration, symbols)
-       VALUES (:hash, :messageId, :at, :action, :score, :required, :sender, :from, :rcpt, :ip, :user, :subject, :size, :duration, :symbols)`,
+    const sender = known(row.sender_smtp)?.toLowerCase() ?? null
+    const id = await db.value<number>(
+      `INSERT INTO scans (hash, message_id, at, action, score, required, sender, sender_domain, from_header, rcpt, ip, login, subject, size, duration, symbols)
+       VALUES (:hash, :messageId, :at, :action, :score, :required, :sender, :domain, :from, :rcpt, :ip, :user, :subject, :size, :duration, :symbols)
+       ON CONFLICT (hash) DO NOTHING RETURNING id`,
       {
         hash,
         messageId,
@@ -69,7 +75,8 @@ export class RspamdIngest {
         action: row.action,
         score: row.score,
         required: row.required_score ?? null,
-        sender: known(row.sender_smtp)?.toLowerCase() ?? null,
+        sender,
+        domain: domainOf(sender),
         from: known(row.sender_mime)?.toLowerCase() ?? null,
         rcpt: rcpt.join(', ') || null,
         ip: known(row.ip),
@@ -80,30 +87,32 @@ export class RspamdIngest {
         symbols: JSON.stringify(symbols),
       },
     )
-    if (inserted.changes === 0) return false
-    db.run(
+    if (id === undefined) return false
+    await db.run(
       `INSERT INTO scan_stats (ts, action, outbound, n, score_sum, duration_sum) VALUES (?, ?, ?, 1, ?, ?)
-       ON CONFLICT DO UPDATE SET n = n + 1, score_sum = score_sum + excluded.score_sum, duration_sum = duration_sum + excluded.duration_sum`,
+       ON CONFLICT (ts, action, outbound) DO UPDATE SET n = scan_stats.n + 1, score_sum = scan_stats.score_sum + excluded.score_sum,
+         duration_sum = scan_stats.duration_sum + excluded.duration_sum`,
       [Math.floor(at / BUCKET) * BUCKET, row.action, user !== null, row.score, row.time_real ?? 0],
     )
     const hour = Math.floor(at / HOUR) * HOUR
     for (const [name, score] of symbols) {
-      db.run(
+      await db.run(
         `INSERT INTO symbol_stats (ts, symbol, n, score_sum, spam) VALUES (?, ?, 1, ?, ?)
-         ON CONFLICT DO UPDATE SET n = n + 1, score_sum = score_sum + excluded.score_sum, spam = spam + excluded.spam`,
+         ON CONFLICT (ts, symbol) DO UPDATE SET n = symbol_stats.n + 1, score_sum = symbol_stats.score_sum + excluded.score_sum,
+           spam = symbol_stats.spam + excluded.spam`,
         [hour, name, score, SPAM.has(row.action)],
       )
     }
-    if (messageId) this.#link(inserted.id, messageId, at)
+    if (messageId) await this.#link(id, messageId, at)
     return true
   }
 
-  #link(scan: number, messageId: string, at: number) {
-    const message = this.#ledger.db.get<{ id: number }>(
-      `SELECT id FROM messages WHERE message_id = :messageId AND scan IS NULL AND source = 'mailcow' AND first_at BETWEEN :from AND :to
+  async #link(scan: number, messageId: string, at: number) {
+    const message = await this.#ledger.db.get<{ id: number }>(
+      `SELECT id FROM messages WHERE message_id = :messageId AND scan IS NULL AND source = 'server' AND first_at BETWEEN :from AND :to
        ORDER BY abs(first_at - :at) LIMIT 1`,
       { messageId, at, from: at - 15 * 60_000, to: at + 15 * 60_000 },
     )
-    if (message) linkScan(this.#ledger, scan, message.id)
+    if (message) await linkScan(this.#ledger, scan, message.id)
   }
 }

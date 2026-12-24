@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react'
-import { queries } from './api.ts'
+import { concerns, queries } from './api.ts'
 
 type Handler = (payload: Record<string, unknown>) => void
 
@@ -19,8 +19,8 @@ const TOUCHES: Record<string, string[]> = {
 
 const SNAPSHOTS: [RegExp, string[]][] = [
   [/^quarantine$/, ['quarantine', 'badges']],
-  [/^ses\.identities$/, ['ses', 'routes']],
-  [/^ses\./, ['ses']],
+  [/^service\.\d+\.domains$/, ['sending', 'routes', 'domains']],
+  [/^service\./, ['sending']],
   [/^rspamd\./, ['rspamd']],
   [/^(domain\.|server$|dns\.)/, ['domains', 'badges']],
   [/^blocklists$/, ['blocklists']],
@@ -35,7 +35,7 @@ function refresh(keys: string[], pause = 2500) {
       key,
       setTimeout(() => {
         waiting.delete(key)
-        void queries.invalidateQueries({ queryKey: [key] })
+        void queries.invalidateQueries({ predicate: ({ queryKey }) => concerns(String(queryKey[0]), key) })
       }, pause),
     )
   }

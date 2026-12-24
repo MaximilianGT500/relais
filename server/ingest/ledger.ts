@@ -1,5 +1,6 @@
 import type { Direction, Source, Status } from '../../shared/status.ts'
 import type { Db, Param } from '../db/index.ts'
+import type { ServiceType } from '../../shared/services.ts'
 import type { Bus } from '../lib/bus.ts'
 
 export const BUCKET = 5 * 60_000
@@ -8,7 +9,8 @@ export interface MessageRow {
   id: number
   source: Source
   qid: string | null
-  ses_id: string | null
+  via: ServiceType | null
+  remote_id: string | null
   message_id: string | null
   direction: Direction
   status: Status
@@ -22,7 +24,7 @@ export interface MessageRow {
   client_host: string | null
   client_ip: string | null
   helo: string | null
-  user: string | null
+  login: string | null
   tls: string | null
   action: string | null
   score: number | null
@@ -62,7 +64,9 @@ export interface DeliveryRow {
   tls_protocol: string | null
   tls_cipher: string | null
   tls_trust: string | null
-  ses_id: string | null
+  via: ServiceType | null
+  account: number | null
+  remote_id: string | null
   complaint_at: number | null
   opened_at: number | null
   clicked_at: number | null
@@ -107,8 +111,8 @@ export class Ledger {
     this.bus = bus
   }
 
-  batch<T>(work: () => T): T {
-    const result = this.db.tx(work)
+  async batch<T>(work: () => Promise<T>): Promise<T> {
+    const result = await this.db.tx(work)
     const ids = [...this.#touched]
     const bounces = this.#bounces
     this.#touched.clear()
@@ -118,66 +122,66 @@ export class Ledger {
     return result
   }
 
-  message(id: number): MessageRow {
-    return this.db.get<MessageRow>('SELECT * FROM messages WHERE id = ?', [id])!
+  async message(id: number): Promise<MessageRow> {
+    return (await this.db.get<MessageRow>('SELECT * FROM messages WHERE id = ?', [id]))!
   }
 
-  deliveries(message: number): DeliveryRow[] {
+  deliveries(message: number): Promise<DeliveryRow[]> {
     return this.db.all<DeliveryRow>('SELECT * FROM deliveries WHERE message = ? ORDER BY id', [message])
   }
 
-  createMessage(input: MessagePatch & Pick<MessageRow, 'source' | 'direction' | 'status' | 'first_at'>): number {
+  async createMessage(input: MessagePatch & Pick<MessageRow, 'source' | 'direction' | 'status' | 'first_at'>): Promise<number> {
     const row = { last_at: input.first_at, sender_domain: domainOf(input.sender), ...input }
-    const id = this.#insert('messages', row)
+    const id = await this.db.insert('messages', row as Record<string, Param>)
     this.#touched.add(id)
     return id
   }
 
-  patchMessage(id: number, patch: MessagePatch) {
+  async patchMessage(id: number, patch: MessagePatch) {
     const fields = Object.keys(patch)
     if (fields.length === 0) return
-    this.db.run(`UPDATE messages SET ${fields.map((field) => `${field} = :${field}`).join(', ')} WHERE id = :id`, { ...patch, id })
+    await this.db.run(`UPDATE messages SET ${fields.map((field) => `${field} = :${field}`).join(', ')} WHERE id = :id`, { ...patch, id })
     this.#touched.add(id)
   }
 
-  createDelivery(
+  async createDelivery(
     input: DeliveryPatch & Pick<DeliveryRow, 'message' | 'rcpt' | 'source' | 'direction' | 'status' | 'provider' | 'first_at'>,
-  ): number {
+  ): Promise<number> {
     const row = { rcpt_domain: domainOf(input.rcpt), last_at: input.first_at, attempts: 0, ...input }
-    const id = this.#insert('deliveries', row)
-    const stored = this.db.get<DeliveryRow>('SELECT * FROM deliveries WHERE id = ?', [id])!
-    this.#count(stored, 1)
+    const id = await this.db.insert('deliveries', row as Record<string, Param>)
+    const stored = (await this.db.get<DeliveryRow>('SELECT * FROM deliveries WHERE id = ?', [id]))!
+    await this.#count(stored, 1)
     this.#announce(null, stored)
     this.#touched.add(stored.message)
     return id
   }
 
-  patchDelivery(before: DeliveryRow, patch: DeliveryPatch): DeliveryRow {
+  async patchDelivery(before: DeliveryRow, patch: DeliveryPatch): Promise<DeliveryRow> {
     const fields = Object.keys(patch)
     if (fields.length === 0) return before
-    this.#count(before, -1)
-    this.db.run(`UPDATE deliveries SET ${fields.map((field) => `${field} = :${field}`).join(', ')} WHERE id = :id`, {
+    await this.#count(before, -1)
+    await this.db.run(`UPDATE deliveries SET ${fields.map((field) => `${field} = :${field}`).join(', ')} WHERE id = :id`, {
       ...patch,
       id: before.id,
     })
     const after = { ...before, ...patch } as DeliveryRow
-    this.#count(after, 1)
+    await this.#count(after, 1)
     this.#announce(before, after)
     this.#touched.add(before.message)
     return after
   }
 
-  discardDelivery(row: DeliveryRow) {
-    this.#count(row, -1)
-    this.db.run('DELETE FROM deliveries WHERE id = ?', [row.id])
+  async discardDelivery(row: DeliveryRow) {
+    await this.#count(row, -1)
+    await this.db.run('DELETE FROM deliveries WHERE id = ?', [row.id])
   }
 
-  findDelivery(message: number, rcpt: string): DeliveryRow | undefined {
+  findDelivery(message: number, rcpt: string): Promise<DeliveryRow | undefined> {
     return this.db.get<DeliveryRow>('SELECT * FROM deliveries WHERE message = ? AND rcpt = ? ORDER BY id DESC LIMIT 1', [message, rcpt])
   }
 
-  addEvent(message: number, delivery: number | null, at: number, type: string, text: string | null = null, data: unknown = null) {
-    this.db.run('INSERT INTO events (message, delivery, at, type, text, data) VALUES (?, ?, ?, ?, ?, ?)', [
+  async addEvent(message: number, delivery: number | null, at: number, type: string, text: string | null = null, data: unknown = null) {
+    await this.db.run('INSERT INTO events (message, delivery, at, type, text, data) VALUES (?, ?, ?, ?, ?, ?)', [
       message,
       delivery,
       at,
@@ -187,8 +191,8 @@ export class Ledger {
     ])
   }
 
-  settle(message: number, at: number) {
-    const rows = this.db.all<{ status: Status; direction: Direction }>('SELECT status, direction FROM deliveries WHERE message = ?', [
+  async settle(message: number, at: number) {
+    const rows = await this.db.all<{ status: Status; direction: Direction }>('SELECT status, direction FROM deliveries WHERE message = ?', [
       message,
     ])
     if (rows.length === 0) return
@@ -196,7 +200,10 @@ export class Ledger {
     const status = RANK.find((candidate) => present.has(candidate)) ?? 'queued'
     const directions = new Set(rows.map((row) => row.direction))
     const direction = (['system', 'out', 'forward', 'internal', 'in'] as Direction[]).find((candidate) => directions.has(candidate)) ?? 'in'
-    this.db.run('UPDATE messages SET status = ?, direction = ?, last_at = max(last_at, ?) WHERE id = ?', [status, direction, at, message])
+    await this.db.run(
+      'UPDATE messages SET status = :status, direction = :direction, last_at = CASE WHEN last_at > :at THEN last_at ELSE :at END WHERE id = :message',
+      { status, direction, at, message },
+    )
     this.#touched.add(message)
   }
 
@@ -214,16 +221,17 @@ export class Ledger {
     })
   }
 
-  #count(row: DeliveryRow, sign: 1 | -1) {
+  async #count(row: DeliveryRow, sign: 1 | -1) {
     const delay = row.status === 'delivered' && row.delay !== null ? row.delay : 0
-    this.db.run(
+    await this.db.run(
       `INSERT INTO stats (ts, direction, source, provider, domain, status, category, n, delay_sum)
        VALUES (:ts, :direction, :source, :provider, :domain, :status, :category, :n, :delay)
-       ON CONFLICT DO UPDATE SET n = n + excluded.n, delay_sum = delay_sum + excluded.delay_sum`,
+       ON CONFLICT (ts, direction, source, provider, domain, status, category)
+       DO UPDATE SET n = stats.n + excluded.n, delay_sum = stats.delay_sum + excluded.delay_sum`,
       {
         ts: Math.floor(row.last_at / BUCKET) * BUCKET,
         direction: row.direction,
-        source: row.ses_id ? 'ses' : row.source,
+        source: row.via ?? row.source,
         provider: row.provider,
         domain: row.own_domain ?? '',
         status: row.status,
@@ -232,14 +240,5 @@ export class Ledger {
         delay: sign * delay,
       },
     )
-  }
-
-  #insert(table: string, row: object): number {
-    const entries = Object.entries(row).filter(([, value]) => value !== undefined) as [string, Param][]
-    const names = entries.map(([name]) => name)
-    return this.db.run(
-      `INSERT INTO ${table} (${names.join(', ')}) VALUES (${names.map((name) => `:${name}`).join(', ')})`,
-      Object.fromEntries(entries),
-    ).id
   }
 }

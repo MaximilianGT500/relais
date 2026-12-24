@@ -8,6 +8,7 @@ import { ColumnChart } from '../charts/columns.tsx'
 import { Split } from '../charts/small.tsx'
 import { send, useApi, useSend } from '../lib/api.ts'
 import { count, dateShort, percent, plural } from '../lib/format.ts'
+import { t } from '../lib/i18n.ts'
 import { useFilters, useRange } from '../lib/search.ts'
 import { Button, Segments } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
@@ -16,28 +17,28 @@ import { CheckMark } from '../ui/marks.tsx'
 import { complain, notify } from '../ui/overlay.tsx'
 import { Table, type Column } from '../ui/table.tsx'
 
-const POLICY: Record<string, string> = { none: 'Nur beobachten', quarantine: 'In den Spam-Ordner', reject: 'Abweisen' }
+const POLICY: Record<string, string> = { none: t`Nur beobachten`, quarantine: t`In den Spam-Ordner`, reject: t`Abweisen` }
 
 const summaryColumns: Column<DmarcSummary>[] = [
-  { key: 'domain', title: 'Domain', render: (row) => <span className="font-medium">{row.domain}</span>, sort: (row) => row.domain },
+  { key: 'domain', title: t`Domain`, render: (row) => <span className="font-medium">{row.domain}</span>, sort: (row) => row.domain },
   {
     key: 'policy',
-    title: 'Richtlinie',
+    title: t`Richtlinie`,
     className: 'max-md:hidden',
     cell: 'text-soft',
-    render: (row) => (row.policy ? (POLICY[row.policy] ?? row.policy) : 'Unbekannt'),
+    render: (row) => (row.policy ? (POLICY[row.policy] ?? row.policy) : t`Unbekannt`),
   },
-  { key: 'messages', title: 'Nachrichten', align: 'right', render: (row) => count(row.messages), sort: (row) => row.messages },
+  { key: 'messages', title: t`Nachrichten`, align: 'right', render: (row) => count(row.messages), sort: (row) => row.messages },
   {
     key: 'split',
-    title: 'Echtheit bestätigt',
+    title: t`Echtheit bestätigt`,
     className: 'w-[24%] min-w-32 max-sm:hidden',
     render: (row) => (
       <Split
         label={row.domain}
         parts={[
-          { key: 'aligned', label: 'Bestätigt', value: row.aligned, color: TONES.ok },
-          { key: 'failed', label: 'Nicht bestätigt', value: row.messages - row.aligned, color: TONES.fail },
+          { key: 'aligned', label: t`Bestätigt`, value: row.aligned, color: TONES.ok },
+          { key: 'failed', label: t`Nicht bestätigt`, value: row.messages - row.aligned, color: TONES.fail },
         ]}
       />
     ),
@@ -70,7 +71,7 @@ const summaryColumns: Column<DmarcSummary>[] = [
   },
   {
     key: 'reports',
-    title: 'Berichte',
+    title: t`Berichte`,
     align: 'right',
     className: 'max-md:hidden',
     cell: 'text-soft',
@@ -82,14 +83,14 @@ const summaryColumns: Column<DmarcSummary>[] = [
 const sourceColumns: Column<DmarcSource>[] = [
   {
     key: 'ip',
-    title: 'Server',
-    className: 'w-[34%]',
+    title: t`Server`,
+    className: 'w-[34%] max-sm:w-full max-sm:max-w-0',
     render: (row) => (
       <span className="block min-w-0">
         <span className="block truncate">{row.host ?? row.ip}</span>
-        <span className="num block text-xs text-faint">
-          {row.host ? row.ip : 'Ohne Namen'}
-          {row.own && ', dein Server'}
+        <span className="num block truncate text-xs text-faint">
+          {row.host ? row.ip : t`Ohne Namen`}
+          {row.own && t`, dein Server`}
         </span>
       </span>
     ),
@@ -97,16 +98,16 @@ const sourceColumns: Column<DmarcSource>[] = [
   },
   {
     key: 'domain',
-    title: 'Absender-Domain',
+    title: t`Absender-Domain`,
     className: 'max-md:hidden',
     cell: 'text-soft',
     render: (row) => row.domain,
     sort: (row) => row.domain,
   },
-  { key: 'messages', title: 'Nachrichten', align: 'right', render: (row) => count(row.messages), sort: (row) => row.messages },
+  { key: 'messages', title: t`Nachrichten`, align: 'right', render: (row) => count(row.messages), sort: (row) => row.messages },
   {
     key: 'aligned',
-    title: 'Bestätigt',
+    title: t`Bestätigt`,
     align: 'right',
     className: 'max-lg:pr-0',
     render: (row) => (
@@ -134,32 +135,49 @@ const sourceColumns: Column<DmarcSource>[] = [
   },
   {
     key: 'fate',
-    title: 'Beim Empfänger',
+    title: t`Beim Empfänger`,
     align: 'right',
     className: 'max-xl:hidden',
     cell: 'text-soft',
     render: (row) => {
       const { reject = 0, quarantine = 0 } = row.disposition
-      return reject > 0 ? `${count(reject)} abgewiesen` : quarantine > 0 ? `${count(quarantine)} in Spam` : 'zugestellt'
+      return reject > 0 ? t`${count(reject)} abgewiesen` : quarantine > 0 ? t`${count(quarantine)} in Spam` : t`zugestellt`
     },
   },
 ]
 
 const reportColumns: Column<DmarcReportItem>[] = [
-  { key: 'org', title: 'Von', render: (row) => row.org, sort: (row) => row.org },
-  { key: 'domain', title: 'Für', cell: 'text-soft', render: (row) => row.domain, sort: (row) => row.domain },
+  {
+    key: 'org',
+    title: t`Von`,
+    render: (row) => (
+      <>
+        {row.org}
+        <span className="block text-xs text-faint sm:hidden">{row.domain}</span>
+      </>
+    ),
+    sort: (row) => row.org,
+  },
+  {
+    key: 'domain',
+    title: t`Für`,
+    className: 'max-sm:hidden',
+    cell: 'text-soft',
+    render: (row) => row.domain,
+    sort: (row) => row.domain,
+  },
   {
     key: 'day',
-    title: 'Tag',
+    title: t`Tag`,
     align: 'right',
     cell: 'text-soft whitespace-nowrap',
     render: (row) => dateShort(row.beginAt),
     sort: (row) => row.beginAt,
   },
-  { key: 'messages', title: 'Nachrichten', align: 'right', render: (row) => count(row.messages), sort: (row) => row.messages },
+  { key: 'messages', title: t`Nachrichten`, align: 'right', render: (row) => count(row.messages), sort: (row) => row.messages },
   {
     key: 'aligned',
-    title: 'Bestätigt',
+    title: t`Bestätigt`,
     align: 'right',
     render: (row) => percent(row.aligned / row.messages, 0),
     sort: (row) => row.aligned / row.messages,
@@ -167,28 +185,29 @@ const reportColumns: Column<DmarcReportItem>[] = [
 ]
 
 const FAILURE_NAMES: Record<string, string> = {
-  'starttls-not-supported': 'STARTTLS fehlt',
-  'certificate-host-mismatch': 'Zertifikat passt nicht zum Namen',
-  'certificate-expired': 'Zertifikat abgelaufen',
-  'certificate-not-trusted': 'Zertifikat nicht vertrauenswürdig',
-  'validation-failure': 'Prüfung fehlgeschlagen',
-  'tlsa-invalid': 'TLSA-Eintrag ungültig',
-  'dnssec-invalid': 'DNSSEC ungültig',
-  'dane-required': 'DANE verlangt',
-  'sts-policy-fetch-error': 'MTA-STS-Richtlinie nicht abrufbar',
-  'sts-policy-invalid': 'MTA-STS-Richtlinie ungültig',
-  'sts-webpki-invalid': 'MTA-STS-Zertifikat ungültig',
+  'starttls-not-supported': t`STARTTLS fehlt`,
+  'certificate-host-mismatch': t`Zertifikat passt nicht zum Namen`,
+  'certificate-expired': t`Zertifikat abgelaufen`,
+  'certificate-not-trusted': t`Zertifikat nicht vertrauenswürdig`,
+  'validation-failure': t`Prüfung fehlgeschlagen`,
+  'tlsa-invalid': t`TLSA-Eintrag ungültig`,
+  'dnssec-invalid': t`DNSSEC ungültig`,
+  'dane-required': t`DANE verlangt`,
+  'sts-policy-fetch-error': t`MTA-STS-Richtlinie nicht abrufbar`,
+  'sts-policy-invalid': t`MTA-STS-Richtlinie ungültig`,
+  'sts-webpki-invalid': t`MTA-STS-Zertifikat ungültig`,
 }
 
 const tlsColumns: Column<TlsReportItem>[] = [
   {
     key: 'org',
-    title: 'Von',
+    title: t`Von`,
     render: (row) => (
       <span className="flex items-baseline gap-2.5">
         <CheckMark state={row.failure === 0 ? 'ok' : 'fail'} className="relative top-px" />
         <span>
           {row.org}
+          <span className="block text-xs text-faint sm:hidden">{row.domain}</span>
           {row.failures.length > 0 && (
             <span className="block text-xs text-fail">
               {row.failures.map((failure) => FAILURE_NAMES[failure.type] ?? failure.type).join(', ')}
@@ -199,19 +218,26 @@ const tlsColumns: Column<TlsReportItem>[] = [
     ),
     sort: (row) => row.org,
   },
-  { key: 'domain', title: 'Für', cell: 'text-soft', render: (row) => row.domain, sort: (row) => row.domain },
+  {
+    key: 'domain',
+    title: t`Für`,
+    className: 'max-sm:hidden',
+    cell: 'text-soft',
+    render: (row) => row.domain,
+    sort: (row) => row.domain,
+  },
   {
     key: 'day',
-    title: 'Tag',
+    title: t`Tag`,
     align: 'right',
     cell: 'text-soft whitespace-nowrap',
     render: (row) => dateShort(row.beginAt),
     sort: (row) => row.beginAt,
   },
-  { key: 'success', title: 'Sicher', align: 'right', render: (row) => count(row.success), sort: (row) => row.success },
+  { key: 'success', title: t`Sicher`, align: 'right', render: (row) => count(row.success), sort: (row) => row.success },
   {
     key: 'failure',
-    title: 'Fehler',
+    title: t`Fehler`,
     align: 'right',
     render: (row) => (row.failure > 0 ? <span className="text-fail">{count(row.failure)}</span> : <span className="text-faint">0</span>),
     sort: (row) => row.failure,
@@ -248,7 +274,7 @@ function More<T>({
       <Table dense label={label} rows={all ? rows : rows.slice(0, first)} columns={columns} id={id} />
       {rows.length > first && (
         <Button look="quiet" className="mt-3 -ml-3" onClick={() => setAll(!all)}>
-          {all ? 'Weniger zeigen' : `Alle ${count(rows.length)} zeigen`}
+          {all ? t`Weniger zeigen` : t`Alle ${count(rows.length)} zeigen`}
         </Button>
       )}
     </>
@@ -260,10 +286,9 @@ function Content({ data }: { data: DmarcOverview }) {
   const [only, setOnly] = useState<'all' | 'foreign'>('all')
   if (data.reports.length === 0 && data.tls.length === 0) {
     return (
-      <Empty title="Noch keine Berichte">
-        Google, Microsoft und andere schicken täglich Berichte an die Adresse aus deinem DMARC-Eintrag. Hinterlege das Postfach in den
-        Einstellungen oder zieh die Dateien hier ins Fenster.
-      </Empty>
+      <Empty
+        title={t`Noch keine Berichte`}
+      >{t`Google, Microsoft und andere schicken täglich Berichte an die Adresse aus deinem DMARC-Eintrag. Hinterlege das Postfach in den Einstellungen oder zieh die Dateien hier ins Fenster.`}</Empty>
     )
   }
   const messages = data.summary.reduce((sum, row) => sum + row.messages, 0)
@@ -273,7 +298,7 @@ function Content({ data }: { data: DmarcOverview }) {
     <>
       <Section>
         <Table
-          label="DMARC nach Domain"
+          label={t`DMARC nach Domain`}
           rows={data.summary}
           columns={summaryColumns}
           id={(row) => row.domain}
@@ -281,49 +306,49 @@ function Content({ data }: { data: DmarcOverview }) {
           onOpen={(row) => setFilters({ domain: search.domain === row.domain ? '' : row.domain }, { replace: true })}
         />
       </Section>
-      <Section title="Verlauf" note={`${percent(messages ? aligned / messages : null)} von ${count(messages)} Nachrichten bestätigt`}>
+      <Section title={t`Verlauf`} note={t`${percent(messages ? aligned / messages : null)} von ${count(messages)} Nachrichten bestätigt`}>
         <ColumnChart
           points={data.series}
           bounds={data.range}
           height={200}
-          label="DMARC-Ergebnisse im Zeitverlauf"
+          label={t`DMARC-Ergebnisse im Zeitverlauf`}
           series={[
-            { key: 'aligned', label: 'Bestätigt', color: TONES.ok },
-            { key: 'failed', label: 'Nicht bestätigt', color: TONES.fail },
+            { key: 'aligned', label: t`Bestätigt`, color: TONES.ok },
+            { key: 'failed', label: t`Nicht bestätigt`, color: TONES.fail },
           ]}
         />
       </Section>
       <Section
-        title="Wer in deinem Namen sendet"
-        note={plural(sources.length, 'Server', 'Server')}
+        title={t`Wer in deinem Namen sendet`}
+        note={plural(sources.length, t`Server`, t`Server|mehrere`)}
         actions={
           <Segments
-            label="Auswahl"
+            label={t`Auswahl`}
             value={only}
             onChange={setOnly}
             options={[
-              { value: 'all', label: 'Alle' },
-              { value: 'foreign', label: 'Nur auffällige' },
+              { value: 'all', label: t`Alle` },
+              { value: 'foreign', label: t`Nur auffällige` },
             ]}
           />
         }
       >
         {sources.length === 0 ? (
-          <Empty title="Keine auffälligen Server" />
+          <Empty title={t`Keine auffälligen Server`} />
         ) : (
-          <More rows={sources} columns={sourceColumns} id={(row) => `${row.ip}-${row.domain}`} label="Sendende Server" first={15} />
+          <More rows={sources} columns={sourceColumns} id={(row) => `${row.ip}-${row.domain}`} label={t`Sendende Server`} first={15} />
         )}
       </Section>
-      <div className="grid gap-x-12 xl:grid-cols-2">
-        <Section title="Verschlüsselung beim Empfang" note={plural(data.tls.length, 'Bericht', 'Berichte')}>
+      <div className="grid grid-cols-1 gap-x-12 xl:grid-cols-2">
+        <Section title={t`Verschlüsselung beim Empfang`} note={plural(data.tls.length, t`Bericht`, t`Berichte`)}>
           {data.tls.length === 0 ? (
-            <p className="text-sm text-faint">Dafür braucht deine Domain einen TLS-RPT-Eintrag.</p>
+            <p className="text-sm text-faint">{t`Dafür braucht deine Domain einen TLS-RPT-Eintrag.`}</p>
           ) : (
-            <More rows={data.tls} columns={tlsColumns} id={(row) => String(row.id)} label="TLS-Berichte" />
+            <More rows={data.tls} columns={tlsColumns} id={(row) => String(row.id)} label={t`TLS-Berichte`} />
           )}
         </Section>
-        <Section title="Eingegangene DMARC-Berichte" note={count(data.reports.length)}>
-          <More rows={data.reports} columns={reportColumns} id={(row) => String(row.id)} label="DMARC-Berichte" />
+        <Section title={t`Eingegangene DMARC-Berichte`} note={count(data.reports.length)}>
+          <More rows={data.reports} columns={reportColumns} id={(row) => String(row.id)} label={t`DMARC-Berichte`} />
         </Section>
       </div>
     </>
@@ -343,8 +368,8 @@ export function Reports() {
     upload.mutate([...files], {
       onSuccess: ({ added, known }) =>
         notify(
-          added > 0 ? `${plural(added, 'Bericht', 'Berichte')} übernommen` : 'Nichts Neues dabei',
-          known > 0 ? `${known} waren schon da` : undefined,
+          added > 0 ? plural(added, t`Bericht übernommen`, t`Berichte übernommen`) : t`Nichts Neues dabei`,
+          known > 0 ? t`${known} waren schon da` : undefined,
         ),
       onError: complain,
     })
@@ -367,7 +392,7 @@ export function Reports() {
   return (
     <div {...drop} className={cx('min-h-[70vh] rounded-lg outline-offset-8', over && 'outline-2 outline-edge outline-dashed')}>
       <Page
-        title="Berichte"
+        title={t`Berichte`}
         actions={
           <>
             {admin && (
@@ -380,9 +405,11 @@ export function Reports() {
                   className="hidden"
                   onChange={(event) => take(event.target.files)}
                 />
-                <Button busy={upload.isPending} icon={<Upload size={14} />} onClick={() => input.current?.click()}>
-                  Berichte hochladen
-                </Button>
+                <Button
+                  busy={upload.isPending}
+                  icon={<Upload size={14} />}
+                  onClick={() => input.current?.click()}
+                >{t`Berichte hochladen`}</Button>
               </>
             )}
             <RangePicker fallback="30d" />

@@ -20,6 +20,14 @@ Zeigt Relais bei einer Ablehnung „Nicht eindeutig“, fehlt das Muster. Schick
 
 Jeder Anbieter ist eine Datei in `server/dns/providers`. Titel, Felder und Schritte stehen in `shared/dns.ts`, eine nachgebaute Schnittstelle für die Tests in `test/fakes/dns.ts`.
 
+### Einen Versanddienst ergänzen
+
+Jeder Dienst ist eine Datei in `server/services`, die Schnittstelle dafür steht in `server/services/driver.ts`. Titel, Felder und Schritte gehören nach `shared/services.ts`, die Vorlage für den Versandweg nach `shared/routes.ts` und eine nachgebaute Schnittstelle für die Tests nach `test/fakes/sending.ts`.
+
+### Eine Übersetzung verbessern
+
+Alle Texte liegen in `shared/languages`, eine Datei je Sprache. Links steht der deutsche Text, rechts die Übersetzung. Platzhalter wie `{0}` müssen erhalten bleiben. Wie eine neue Sprache dazukommt, steht unter [Entwicklung](docs/entwicklung.md#texte-und-sprachen).
+
 ## Code beitragen
 
 Wie du startest, steht unter [Entwicklung](docs/entwicklung.md). Vor einem Pull Request sollten diese Befehle ohne Fehler durchlaufen:
@@ -37,8 +45,9 @@ npm run build
 - Formatiert wird mit Prettier, die Einstellungen stehen in `.prettierrc`.
 - Abhängigkeiten immer in der neuesten stabilen Version.
 - Beispielnamen in Code, Tests und Beispieldaten sind Emi, Emily, Mia und Lea, Beispieladressen nutzen `example.com` oder `.example`.
-- Texte sprechen mit „du“, ohne Ausrufezeichen und ohne Übertreibungen.
-- Kommt eine Umgebungsvariable dazu, gehört sie in die `.env.example` und nach [`docs/env.md`](docs/env.md).
+- Texte sprechen mit „du“, ohne Ausrufezeichen und ohne Übertreibungen. Jeder neue Text braucht seine Übersetzungen, `npm run texts` zeigt, welche fehlen.
+- SQL muss SQLite und PostgreSQL verstehen.
+- Kommt eine Umgebungsvariable dazu, gehört sie in beide Vorlagen, `.env.example` und `.env.en.example`, und in beide Anleitungen, [`docs/env.md`](docs/env.md) und [`docs/en/env.md`](docs/en/env.md).
 
 ## Lizenz
 

@@ -8,13 +8,15 @@ const history = () => (JSON.parse(readFixture('rspamd-history.json')) as { rows:
 
 test('Prüfungen werden der Nachricht zugeordnet, egal was zuerst eintrifft', async () => {
   for (const order of ['postfix', 'rspamd'] as const) {
-    const relais = openRelais()
+    const relais = await openRelais()
     const { ctx } = relais
-    if (order === 'postfix') ctx.postfix.ingest(readPostfixFixture())
-    ctx.rspamd.ingest(history())
-    if (order === 'rspamd') ctx.postfix.ingest(readPostfixFixture())
-    const linked = ctx.db.value<number>('SELECT count(*) FROM scans WHERE message IS NOT NULL')
-    const named = ctx.db.value<number>('SELECT count(*) FROM messages WHERE scan IS NOT NULL AND subject IS NOT NULL AND score IS NOT NULL')
+    if (order === 'postfix') await ctx.postfix.ingest(readPostfixFixture())
+    await ctx.rspamd.ingest(history())
+    if (order === 'rspamd') await ctx.postfix.ingest(readPostfixFixture())
+    const linked = await ctx.db.value<number>('SELECT count(*) FROM scans WHERE message IS NOT NULL')
+    const named = await ctx.db.value<number>(
+      'SELECT count(*) FROM messages WHERE scan IS NOT NULL AND subject IS NOT NULL AND score IS NOT NULL',
+    )
     assert.ok(linked! >= 13, `${order}: nur ${linked} zugeordnet`)
     assert.equal(named, linked)
     await relais.close()
@@ -22,19 +24,19 @@ test('Prüfungen werden der Nachricht zugeordnet, egal was zuerst eintrifft', as
 })
 
 test('derselbe Verlauf zählt nur einmal', async () => {
-  const relais = openRelais()
+  const relais = await openRelais()
   const rows = history()
-  assert.equal(relais.ctx.rspamd.ingest(rows), rows.length)
-  assert.equal(relais.ctx.rspamd.ingest(rows), 0)
-  assert.equal(relais.ctx.db.value('SELECT sum(n) FROM scan_stats'), rows.length)
+  assert.equal(await relais.ctx.rspamd.ingest(rows), rows.length)
+  assert.equal(await relais.ctx.rspamd.ingest(rows), 0)
+  assert.equal(await relais.ctx.db.value('SELECT sum(n) FROM scan_stats'), rows.length)
   await relais.close()
 })
 
 test('ohne Betreffzeilen bleibt der Betreff leer', async () => {
-  const relais = openRelais()
-  relais.ctx.settings.update('privacy', { keepSubjects: false })
-  relais.ctx.rspamd.ingest(history())
-  assert.equal(relais.ctx.db.value('SELECT count(*) FROM scans WHERE subject IS NOT NULL'), 0)
+  const relais = await openRelais()
+  await relais.ctx.settings.update('privacy', { keepSubjects: false })
+  await relais.ctx.rspamd.ingest(history())
+  assert.equal(await relais.ctx.db.value('SELECT count(*) FROM scans WHERE subject IS NOT NULL'), 0)
   await relais.close()
 })
 

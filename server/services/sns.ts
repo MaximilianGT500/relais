@@ -1,7 +1,10 @@
 import { X509Certificate, createVerify } from 'node:crypto'
 import { z } from 'zod'
-import type { SesEvent } from '../ingest/ses.ts'
+import { m } from '../../shared/speech.ts'
 import { http, parseJson } from '../lib/http.ts'
+import { Problem } from '../../shared/problem.ts'
+import { HookRefused } from './driver.ts'
+import type { SesEvent } from './ses.ts'
 
 const Envelope = z.object({
   Type: z.enum(['Notification', 'SubscriptionConfirmation', 'UnsubscribeConfirmation']),
@@ -42,7 +45,7 @@ async function loadCertificate(url: string): Promise<string> {
   const cached = certificates.get(url)
   if (cached) return cached
   const response = await http(url, { timeout: 10_000, maxBytes: 64 * 1024 })
-  if (response.status !== 200) throw new Error('Zertifikat von Amazon SNS ist nicht abrufbar')
+  if (response.status !== 200) throw new Problem(m`Zertifikat von Amazon SNS ist nicht abrufbar`)
   if (certificates.size > 20) certificates.clear()
   certificates.set(url, response.text)
   return response.text
@@ -57,24 +60,25 @@ export function canonical(envelope: SnsEnvelope): string {
 
 export async function readEnvelope(body: string, load: CertificateLoader = loadCertificate, now = Date.now()): Promise<SnsEnvelope> {
   const parsed = Envelope.safeParse(parseJson(body))
-  if (!parsed.success) throw new Error('Das ist keine SNS-Nachricht')
+  if (!parsed.success) throw new HookRefused(m`Das ist keine SNS-Nachricht`)
   const envelope = parsed.data
   if (!isSnsUrl(envelope.SigningCertURL) || !new URL(envelope.SigningCertURL).pathname.endsWith('.pem'))
-    throw new Error('Zertifikat stammt nicht von Amazon SNS')
+    throw new HookRefused(m`Zertifikat stammt nicht von Amazon SNS`)
   const pem = await load(envelope.SigningCertURL)
   const certificate = new X509Certificate(pem)
   if (now < Date.parse(certificate.validFrom) || now > Date.parse(certificate.validTo))
-    throw new Error('Zertifikat von Amazon SNS ist abgelaufen')
+    throw new HookRefused(m`Zertifikat von Amazon SNS ist abgelaufen`)
   const verifier = createVerify(envelope.SignatureVersion === '1' ? 'RSA-SHA1' : 'RSA-SHA256')
   verifier.update(canonical(envelope), 'utf8')
-  if (!verifier.verify(certificate.publicKey, envelope.Signature, 'base64')) throw new Error('Signatur der SNS-Nachricht ist ungültig')
+  if (!verifier.verify(certificate.publicKey, envelope.Signature, 'base64'))
+    throw new HookRefused(m`Signatur der SNS-Nachricht ist ungültig`)
   return envelope
 }
 
 export async function confirmSubscription(envelope: SnsEnvelope): Promise<void> {
-  if (!envelope.SubscribeURL || !isSnsUrl(envelope.SubscribeURL)) throw new Error('Bestätigungslink stammt nicht von Amazon SNS')
+  if (!envelope.SubscribeURL || !isSnsUrl(envelope.SubscribeURL)) throw new HookRefused(m`Bestätigungslink stammt nicht von Amazon SNS`)
   const response = await http(envelope.SubscribeURL, { timeout: 15_000, maxBytes: 256 * 1024 })
-  if (response.status >= 400) throw new Error(`Amazon SNS lehnt die Bestätigung ab (HTTP ${response.status})`)
+  if (response.status >= 400) throw new HookRefused(m`Amazon SNS lehnt die Bestätigung ab (HTTP ${response.status})`)
 }
 
 export function eventFromMessage(message: string): SesEvent | null {

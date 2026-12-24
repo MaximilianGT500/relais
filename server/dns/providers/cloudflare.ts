@@ -1,4 +1,5 @@
 import { canonical, readTxt, writeTxt, type PlannedSet } from '../../../shared/records.ts'
+import { m } from '../../../shared/speech.ts'
 import {
   DnsHttp,
   asciiName,
@@ -29,7 +30,7 @@ interface CloudflareRecord {
   meta?: { read_only?: boolean } | null
 }
 
-const MANAGED = 'Cloudflare verwaltet diesen Eintrag selbst'
+const MANAGED = m`Cloudflare verwaltet diesen Eintrag selbst`
 const PROXYABLE = new Set(['A', 'AAAA', 'CNAME'])
 
 function valueOf(record: CloudflareRecord): string {

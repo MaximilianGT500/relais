@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { SesEvent } from '../server/ingest/ses.ts'
-import { eventFromQueue } from '../server/sources/sns.ts'
+import { eventsOf, type SesEvent } from '../server/services/ses.ts'
+import { eventFromQueue } from '../server/services/sns.ts'
 import { deliveriesOf, openRelais, type TestRelais } from './helpers.ts'
 
 const ID = '0107019a1b2c3d4e-11111111-2222-3333-4444-555555555555-000000'
@@ -32,9 +32,9 @@ const bounce = (
   },
 })
 
-function viaPostfix(relais: TestRelais, rcpt: string) {
+async function viaPostfix(relais: TestRelais, rcpt: string) {
   const say = (program: string, message: string, seconds: number) => ({ time: START + seconds * 1000, program, priority: 'info', message })
-  relais.ctx.postfix.ingest([
+  await relais.ctx.postfix.ingest([
     say('postfix/submission/smtpd', '4XyZ1234567890a: client=unknown[203.0.113.9], sasl_method=PLAIN, sasl_username=emi@example.com', 0),
     say('postfix/cleanup', '4XyZ1234567890a: message-id=<eins@example.com>', 0),
     say('postfix/qmgr', '4XyZ1234567890a: from=<emi@example.com>, size=900, nrcpt=1 (queue active)', 0),
@@ -47,36 +47,44 @@ function viaPostfix(relais: TestRelais, rcpt: string) {
   ])
 }
 
-function withEvents(): TestRelais {
-  const relais = openRelais()
-  relais.ctx.settings.update('ses', {
+async function withEvents(): Promise<TestRelais> {
+  const relais = await openRelais()
+  await relais.ctx.services.add({
+    type: 'ses',
+    name: 'Amazon SES',
     enabled: true,
-    accessKeyId: 'AKIAEXAMPLE',
-    secretAccessKey: 'geheim',
-    events: 'webhook',
-    topics: ['arn:aws:sns:eu-central-1:123456789012:relais'],
+    config: {
+      region: 'eu-central-1',
+      accessKeyId: 'AKIAEXAMPLE',
+      secretAccessKey: 'geheim',
+      events: 'webhook',
+      topics: 'arn:aws:sns:eu-central-1:123456789012:relais',
+    },
   })
   return relais
 }
 
+const feed = (relais: TestRelais, events: SesEvent[]) =>
+  relais.ctx.sending.ingest(relais.ctx.services.active('ses')[0]!, events.flatMap(eventsOf))
+
 test('ein Bounce von SES landet bei der Nachricht aus Mailcow, egal was zuerst eintrifft', async () => {
   for (const order of ['postfix', 'ses'] as const) {
-    const relais = withEvents()
-    if (order === 'ses') relais.ctx.ses.ingest([bounce('mia@gmail.com')])
-    viaPostfix(relais, 'mia@gmail.com')
+    const relais = await withEvents()
+    if (order === 'ses') await feed(relais, [bounce('mia@gmail.com')])
+    await viaPostfix(relais, 'mia@gmail.com')
     if (order === 'postfix') {
-      assert.equal(deliveriesOf(relais)[0]?.status, 'relayed')
-      relais.ctx.ses.ingest([bounce('mia@gmail.com')])
+      assert.equal((await deliveriesOf(relais))[0]?.status, 'relayed')
+      await feed(relais, [bounce('mia@gmail.com')])
     }
     assert.deepEqual(
-      deliveriesOf(relais).map((row) => ({ ...row })),
+      (await deliveriesOf(relais)).map((row) => ({ ...row })),
       [{ rcpt: 'mia@gmail.com', status: 'bounced', direction: 'out', category: 'mailbox_unknown', kind: 'hard', attempts: 1 }],
     )
     const { db } = relais.ctx
-    assert.equal(db.value('SELECT count(*) FROM messages'), 1, order)
-    assert.equal(db.value('SELECT provider FROM deliveries'), 'google')
+    assert.equal(await db.value('SELECT count(*) FROM messages'), 1, order)
+    assert.equal(await db.value('SELECT provider FROM deliveries'), 'google')
     assert.deepEqual(
-      db.all('SELECT status, sum(n) AS n FROM stats GROUP BY 1 HAVING sum(n) <> 0').map((row) => ({ ...(row as object) })),
+      (await db.all('SELECT status, sum(n) AS n FROM stats GROUP BY 1 HAVING sum(n) <> 0')).map((row) => ({ ...(row as object) })),
       [{ status: 'bounced', n: 1 }],
     )
     await relais.close()
@@ -84,15 +92,15 @@ test('ein Bounce von SES landet bei der Nachricht aus Mailcow, egal was zuerst e
 })
 
 test('ohne SES-Ereignisse gilt die Annahme durch SES als zugestellt', async () => {
-  const relais = openRelais()
-  viaPostfix(relais, 'mia@gmail.com')
-  assert.equal(deliveriesOf(relais)[0]?.status, 'delivered')
+  const relais = await openRelais()
+  await viaPostfix(relais, 'mia@gmail.com')
+  assert.equal((await deliveriesOf(relais))[0]?.status, 'delivered')
   await relais.close()
 })
 
 test('Versand direkt über SES erscheint mit Absender und Betreff', async () => {
-  const relais = withEvents()
-  relais.ctx.ses.ingest([
+  const relais = await withEvents()
+  await feed(relais, [
     { eventType: 'Send', mail: mail(['mia@gmail.com', 'lea@outlook.com']) },
     {
       eventType: 'Delivery',
@@ -106,19 +114,19 @@ test('Versand direkt über SES erscheint mit Absender und Betreff', async () => 
     },
   ])
   assert.deepEqual(
-    deliveriesOf(relais).map((row) => `${row.rcpt} ${row.status}`),
+    (await deliveriesOf(relais)).map((row) => `${row.rcpt} ${row.status}`),
     ['lea@outlook.com relayed', 'mia@gmail.com delivered'],
   )
-  const message = relais.ctx.db.get<{ sender: string; subject: string }>('SELECT sender, subject FROM messages')!
+  const message = (await relais.ctx.db.get<{ sender: string; subject: string }>('SELECT sender, subject FROM messages'))!
   assert.deepEqual({ ...message }, { sender: 'emi@example.com', subject: 'Neuigkeiten' })
   await relais.close()
 })
 
 test('doppelt zugestellte Ereignisse zählen einmal', async () => {
-  const relais = withEvents()
-  relais.ctx.ses.ingest([bounce('mia@gmail.com')])
-  relais.ctx.ses.ingest([bounce('mia@gmail.com')])
-  assert.equal(relais.ctx.db.value('SELECT sum(n) FROM stats'), 1)
+  const relais = await withEvents()
+  await feed(relais, [bounce('mia@gmail.com')])
+  await feed(relais, [bounce('mia@gmail.com')])
+  assert.equal(await relais.ctx.db.value('SELECT sum(n) FROM stats'), 1)
   await relais.close()
 })
 
@@ -130,18 +138,18 @@ test('Untertypen von SES bestimmen den Grund', async () => {
     ['Transient', 'ContentRejected', 'smtp; 554 rejected', 'spam_content', 'block'],
   ] as const
   for (const [type, subtype, code, category, kind] of cases) {
-    const relais = withEvents()
-    relais.ctx.ses.ingest([bounce('mia@gmail.com', type, subtype, code)])
-    const row = deliveriesOf(relais)[0]!
+    const relais = await withEvents()
+    await feed(relais, [bounce('mia@gmail.com', type, subtype, code)])
+    const row = (await deliveriesOf(relais))[0]!
     assert.deepEqual([row.category, row.kind], [category, kind], subtype)
     await relais.close()
   }
 })
 
 test('eine Beschwerde ändert den Status nicht, wird aber vermerkt', async () => {
-  const relais = withEvents()
-  viaPostfix(relais, 'mia@gmail.com')
-  relais.ctx.ses.ingest([
+  const relais = await withEvents()
+  await viaPostfix(relais, 'mia@gmail.com')
+  await feed(relais, [
     {
       eventType: 'Delivery',
       mail: mail(['mia@gmail.com']),
@@ -153,8 +161,8 @@ test('eine Beschwerde ändert den Status nicht, wird aber vermerkt', async () =>
       complaint: { timestamp: stamp(900), complainedRecipients: [{ emailAddress: 'mia@gmail.com' }], complaintFeedbackType: 'abuse' },
     },
   ])
-  assert.equal(deliveriesOf(relais)[0]?.status, 'delivered')
-  assert.equal(relais.ctx.db.value('SELECT complaint_at FROM deliveries'), START + 900_000)
+  assert.equal((await deliveriesOf(relais))[0]?.status, 'delivered')
+  assert.equal(await relais.ctx.db.value('SELECT complaint_at FROM deliveries'), START + 900_000)
   await relais.close()
 })
 

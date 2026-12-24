@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Hono } from 'hono'
 import { presetFor, presetIdFor, ROUTE_PRESETS, routeTitle, sesHost, sesRegionOf } from '../shared/routes.ts'
-import type { SesIdentity } from '../shared/types.ts'
-import { nextSelector, parseRelay, readRelayTest } from '../server/sources/mailcow.ts'
-import { smtpPassword } from '../server/sources/ses.ts'
+import type { ServiceDomain } from '../shared/types.ts'
+import { nextSelector, parseRelay, readRelayTest } from '../server/mail/mailcow.ts'
+import { smtpPassword } from '../server/services/aws.ts'
 import { serveFake } from './fakes/dns.ts'
 import { Browser, openRelais, PASSWORD } from './helpers.ts'
 
@@ -148,25 +148,31 @@ test('Domains lassen sich bei Amazon SES anlegen und mit MAIL FROM versehen', as
   api.post('/v2/email/list-configuration-sets', (c) => c.json({ ConfigurationSets: [] }))
   const { url, close } = await serveFake(api)
   t.after(close)
-  const relais = openRelais()
+  const relais = await openRelais()
   t.after(() => relais.close())
   const { ctx } = relais
   const admin = new Browser(relais)
   await admin.ask('POST', '/api/setup', { code: relais.setupCode, name: 'Emi', password: PASSWORD })
-  ctx.settings.update('ses', { enabled: true, accessKeyId: 'AKIA', secretAccessKey: 'geheim', endpoint: url })
-  ctx.settings.update('checks', { domains: ['example.com'], hostname: 'mail.example.com' })
+  const service = await ctx.services.add({
+    type: 'ses',
+    name: 'Amazon SES',
+    enabled: true,
+    config: { region: 'eu-central-1', accessKeyId: 'AKIA', secretAccessKey: 'geheim', events: 'none', endpoint: url },
+  })
+  const path = `/api/sending/${service.id}/domains`
+  await ctx.settings.update('checks', { domains: ['example.com'], hostname: 'mail.example.com' })
 
-  const wrong = await admin.ask('POST', '/api/ses/domains', { domain: 'example.com', mailFrom: 'bounce.example.org' })
+  const wrong = await admin.ask('POST', path, { domain: 'example.com', returnPath: 'bounce.example.org' })
   assert.match(wrong.body.error, /Subdomain von example\.com/)
   assert.equal(identities.size, 0)
-  const created = await admin.ask('POST', '/api/ses/domains', { domain: 'Example.com', mailFrom: 'bounce.example.com' })
+  const created = await admin.ask('POST', path, { domain: 'Example.com', returnPath: 'bounce.example.com' })
   assert.equal(created.status, 200, JSON.stringify(created.body))
-  const [identity] = ctx.snapshots.data<SesIdentity[]>('ses.identities')!
+  const [found] = ctx.snapshots.data<ServiceDomain[]>(ctx.services.key(service.id, 'domains'))!
   assert.deepEqual(
-    [identity!.name, identity!.dkim.tokens, identity!.mailFrom?.domain],
-    ['example.com', ['a', 'b', 'c'], 'bounce.example.com'],
+    [found!.name, found!.state, found!.returnPath, found!.records.length],
+    ['example.com', 'pending', 'bounce.example.com', 5],
   )
-  assert.match((await admin.ask('POST', '/api/ses/domains', { domain: 'example.com' })).body.error, /gibt es in Amazon SES schon/)
+  assert.match((await admin.ask('POST', path, { domain: 'example.com' })).body.error, /gibt es in Amazon SES schon/)
 
   const { body } = await admin.ask('GET', '/api/domains')
   const checks = Object.fromEntries(body.domains[0].checks.map((check: { id: string }) => [check.id, check]))
@@ -174,9 +180,16 @@ test('Domains lassen sich bei Amazon SES anlegen und mit MAIL FROM versehen', as
     checks.dkim.records.map((record: { type: string; name: string; want: string }) => [record.type, record.name, record.want]),
     ['a', 'b', 'c'].map((token) => ['CNAME', `${token}._domainkey.example.com`, `${token}.dkim.amazonses.com`]),
   )
-  assert.equal(checks.mail_from.state, 'warn')
+  assert.deepEqual([checks.service.title, checks.service.state], ['Amazon SES', 'warn'])
+  assert.deepEqual(
+    checks.service.records.map((record: { type: string; name: string; want: string }) => [record.type, record.name, record.want]),
+    [
+      ['MX', 'bounce.example.com', '10 feedback-smtp.eu-central-1.amazonses.com'],
+      ['TXT', 'bounce.example.com', 'v=spf1 include:amazonses.com ~all'],
+    ],
+  )
 
-  assert.equal((await admin.ask('PUT', '/api/ses/domains/example.com', { mailFrom: null })).status, 200)
+  assert.equal((await admin.ask('PUT', `${path}/example.com`, { returnPath: null })).status, 200)
   assert.equal(identities.get('example.com')!.mailFrom, '')
   assert.ok(asked.includes('PUT /v2/email/identities/example.com/mail-from'))
 })

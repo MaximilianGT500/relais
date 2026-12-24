@@ -13,6 +13,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react'
+import { t } from '../lib/i18n.ts'
 import { cx } from './cx.ts'
 
 type Look = 'solid' | 'line' | 'quiet' | 'danger'
@@ -207,7 +208,7 @@ export function SearchField({
       {draft && (
         <button
           type="button"
-          aria-label="Suche leeren"
+          aria-label={t`Suche leeren`}
           onClick={() => setDraft('')}
           className="absolute right-1.5 rounded-sm p-1 text-faint hover:text-ink"
         >
@@ -333,13 +334,13 @@ export function SecretInput({ stored, className, ...props }: InputHTMLAttributes
         spellCheck={false}
         autoComplete="new-password"
         type={shown ? 'text' : 'password'}
-        placeholder={stored ? 'Gespeichert, zum Ändern neu eingeben' : undefined}
+        placeholder={stored ? t`Gespeichert, zum Ändern neu eingeben` : undefined}
         className={cx(INPUT, 'h-9 w-full pr-10', className)}
         {...props}
       />
       <button
         type="button"
-        aria-label={shown ? 'Verbergen' : 'Anzeigen'}
+        aria-label={shown ? t`Verbergen` : t`Anzeigen`}
         onClick={() => setShown(!shown)}
         className="absolute top-1/2 right-2 -translate-y-1/2 rounded-sm p-1 text-faint hover:text-ink"
       >
@@ -349,7 +350,7 @@ export function SecretInput({ stored, className, ...props }: InputHTMLAttributes
   )
 }
 
-export function CopyButton({ text, label = 'Kopieren', className }: { text: string; label?: string; className?: string }) {
+export function CopyButton({ text, label = t`Kopieren`, className }: { text: string; label?: string; className?: string }) {
   const [done, setDone] = useState(false)
   useEffect(() => {
     if (!done) return
@@ -359,7 +360,7 @@ export function CopyButton({ text, label = 'Kopieren', className }: { text: stri
   return (
     <button
       type="button"
-      aria-label={done ? 'Kopiert' : label}
+      aria-label={done ? t`Kopiert` : label}
       onClick={(event) => {
         event.stopPropagation()
         navigator.clipboard.writeText(text).then(

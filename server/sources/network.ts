@@ -1,8 +1,10 @@
 import { Resolver } from 'node:dns/promises'
 import { connect, isIP, type Socket } from 'node:net'
 import { connect as connectTls, type TLSSocket } from 'node:tls'
+import { m, type Text } from '../../shared/speech.ts'
 import type { Certificate } from '../../shared/types.ts'
 import { describeError, http } from '../lib/http.ts'
+import { Problem } from '../../shared/problem.ts'
 
 export type RecordType = 'A' | 'AAAA' | 'MX' | 'TXT' | 'CNAME' | 'PTR' | 'TLSA' | 'NS' | 'SRV' | 'CAA'
 
@@ -58,7 +60,7 @@ export interface ProbeOutcome {
   ok: boolean
   latency: number | null
   banner: string | null
-  error: string | null
+  error: Text | null
   tls: { protocol: string; cipher: string; certificate: Certificate; spki: string } | null
 }
 
@@ -71,18 +73,18 @@ export interface NetworkTools {
 
 const EMPTY = new Set(['ENOTFOUND', 'ENODATA'])
 
-export class DnsProblem extends Error {
+export class DnsProblem extends Problem {
   readonly code: string
 
   constructor(code: string) {
-    super(code === 'ETIMEOUT' ? 'DNS antwortet nicht' : `DNS-Fehler ${code}`)
+    super(code === 'ETIMEOUT' ? m`DNS antwortet nicht` : m`DNS-Fehler ${code}`)
     this.code = code
   }
 }
 
 function describeCertificate(socket: TLSSocket): Certificate & { spki: string } {
   const raw = socket.getPeerX509Certificate()
-  if (!raw) throw new Error('Kein Zertifikat erhalten')
+  if (!raw) throw new Problem(m`Kein Zertifikat erhalten`)
   const pick = (text: string, key: string) => new RegExp(`(?:^|\\n)${key}=([^\\n]+)`).exec(text)?.[1]
   return {
     subject: pick(raw.subject ?? '', 'CN') ?? raw.subject ?? '',
@@ -127,7 +129,7 @@ class LineReader {
     this.#waiting = null
   }
 
-  #onClose = () => this.#onError(new Error('Verbindung geschlossen'))
+  #onClose = () => this.#onError(new Problem(m`Verbindung geschlossen`))
 
   #check() {
     if (!this.#waiting) return
@@ -228,11 +230,11 @@ async function runProbe(target: ProbeTarget, sockets: Socket[]): Promise<ProbeOu
       if (dialog.ask) {
         active.write(dialog.ask)
         const offers = await reader.until(dialog.offers!)
-        if (!/STARTTLS/i.test(offers)) throw new Error('Der Server bietet keine Verschlüsselung an')
+        if (!/STARTTLS/i.test(offers)) throw new Problem(m`Der Server bietet keine Verschlüsselung an`)
       }
       active.write(dialog.start)
       const answer = await reader.until(dialog.ready)
-      if (!/^(2\d\d|a1 OK|\+OK|OK)/m.test(answer)) throw new Error(`STARTTLS abgelehnt: ${firstLine(answer)}`)
+      if (!/^(2\d\d|a1 OK|\+OK|OK)/m.test(answer)) throw new Problem(m`STARTTLS abgelehnt: ${firstLine(answer)}`)
       reader.release()
       secure = await upgrade(socket, target, sockets)
       active = secure
@@ -326,7 +328,7 @@ export class LiveNetwork implements NetworkTools {
       return await Promise.race([
         runProbe(target, sockets),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(Object.assign(new Error('Zeitüberschreitung'), { code: 'ETIMEDOUT' })), this.#timeout)
+          timer = setTimeout(() => reject(Object.assign(new Problem(m`Zeitüberschreitung`), { code: 'ETIMEDOUT' })), this.#timeout)
         }),
       ])
     } catch (error) {

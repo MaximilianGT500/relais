@@ -1,5 +1,6 @@
 import { FAILURES, type FailureCategory } from '../../shared/failures.ts'
 import { PROVIDERS } from '../../shared/providers.ts'
+import { m, type Text } from '../../shared/speech.ts'
 import type {
   ContainerInfo,
   DomainCheck,
@@ -11,13 +12,13 @@ import type {
   QueueItem,
   RoundtripRun,
   RuleField,
-  SesAccount,
   ServerReport,
+  ServiceAccount,
   Severity,
 } from '../../shared/types.ts'
 import type { Context } from '../context.ts'
-import { count, duration, durationSince, percent, plural } from '../lib/format.ts'
-import { ownDomains } from '../sources/jobs-mailcow.ts'
+import { ago, ahead, duration, percent, plural } from '../lib/format.ts'
+import { ownDomains } from '../mail/directory.ts'
 import { totals } from '../stats.ts'
 
 const MINUTE = 60_000
@@ -26,25 +27,25 @@ const DAY = 24 * HOUR
 
 export interface Finding {
   subject: string
-  title: string
-  detail: string
+  title: Text
+  detail: Text
   link?: string
   severity?: Severity
 }
 
 export interface RuleDefinition {
   type: string
-  group: string
-  title: string
-  description: string
+  group: Text
+  title: Text
+  description: Text
   severity: Severity
   enabled: boolean
   fields: RuleField[]
   defaults: Record<string, number>
-  evaluate: ((ctx: Context, params: Record<string, number>, now: number) => Finding[] | null) | null
+  evaluate: ((ctx: Context, params: Record<string, number>, now: number) => Finding[] | null | Promise<Finding[] | null>) | null
 }
 
-const field = (key: string, label: string, unit: string, min: number, max: number, step = 1): RuleField => ({
+const field = (key: string, label: Text, unit: Text, min: number, max: number, step = 1): RuleField => ({
   key,
   label,
   unit,
@@ -58,7 +59,27 @@ function fresh<T>(ctx: Context, key: string, age: number, now: number): T | null
   return snapshot && now - snapshot.at <= age ? snapshot.data : null
 }
 
+interface AccountPlace {
+  name: string
+  link: string
+  subject: string
+}
+
+function eachAccount(ctx: Context, now: number, check: (place: AccountPlace, account: ServiceAccount) => Finding[]): Finding[] | null {
+  const accounts = ctx.services.active().flatMap((service) => {
+    const account = fresh<ServiceAccount>(ctx, ctx.services.key(service.id, 'account'), HOUR, now)
+    return account ? [{ place: { name: service.name, link: `/versand/${service.id}`, subject: String(service.id) }, account }] : []
+  })
+  return accounts.length === 0 && ctx.services.connected ? null : accounts.flatMap(({ place, account }) => check(place, account))
+}
+
 const MAJOR_LISTS = new Set(['spamhaus_zen', 'spamhaus_dbl', 'spamcop', 'barracuda'])
+
+const brief = (value: string) =>
+  value
+    .replaceAll('\n', ', ')
+    .replace(/[A-Za-z0-9+/]{80,}={0,2}/g, (run) => `${run.slice(0, 4)}…${run.slice(-16)}`)
+    .slice(0, 280)
 
 const isWaiting = ({ records }: DomainCheck) => {
   const off = records.filter((record) => record.state !== 'ok')
@@ -68,9 +89,9 @@ const isWaiting = ({ records }: DomainCheck) => {
 export const RULES: RuleDefinition[] = [
   {
     type: 'bounce_any',
-    group: 'Zustellung',
-    title: 'Jeder neue Bounce',
-    description: 'Meldet jede endgültig abgelehnte Nachricht. Mehrere Bounces innerhalb einer Minute kommen gebündelt.',
+    group: m`Zustellung`,
+    title: m`Jeder neue Bounce`,
+    description: m`Meldet jede endgültig abgelehnte Nachricht. Mehrere Bounces innerhalb einer Minute kommen gebündelt.`,
     severity: 'info',
     enabled: true,
     fields: [],
@@ -79,27 +100,27 @@ export const RULES: RuleDefinition[] = [
   },
   {
     type: 'bounce_rate',
-    group: 'Zustellung',
-    title: 'Bounce-Rate zu hoch',
-    description: 'Anteil der abgelehnten Nachrichten am gesamten Versand.',
+    group: m`Zustellung`,
+    title: m`Bounce-Rate zu hoch`,
+    description: m`Anteil der abgelehnten Nachrichten am gesamten Versand.`,
     severity: 'critical',
     enabled: true,
     fields: [
-      field('percent', 'Grenze', '%', 1, 100),
-      field('hours', 'Zeitraum', 'Std.', 1, 72),
-      field('volume', 'Ab', 'Nachrichten', 5, 10_000),
+      field('percent', m`Grenze`, '%', 1, 100),
+      field('hours', m`Zeitraum`, m`Std.`, 1, 72),
+      field('volume', m`Ab`, m`Nachrichten`, 5, 10_000),
     ],
     defaults: { percent: 5, hours: 6, volume: 20 },
-    evaluate: (ctx, params, now) => {
-      const sums = totals(ctx.db, now - params.hours! * HOUR, now + MINUTE)
+    evaluate: async (ctx, params, now) => {
+      const sums = await totals(ctx.db, now - params.hours! * HOUR, now + MINUTE)
       const final = sums.delivered + sums.bounced
       const rate = final > 0 ? (sums.bounced / final) * 100 : 0
       if (final < params.volume! || rate < params.percent!) return []
       return [
         {
           subject: 'all',
-          title: `Bounce-Rate liegt bei ${percent(rate / 100)}`,
-          detail: `${count(sums.bounced)} von ${count(final)} Nachrichten ${params.hours === 1 ? 'der letzten Stunde' : `der letzten ${params.hours} Stunden`} wurden abgelehnt.`,
+          title: m`Bounce-Rate liegt bei ${percent(rate / 100)}`,
+          detail: m`${sums.bounced} von ${final} Nachrichten der letzten ${duration(params.hours! * HOUR)} wurden abgelehnt.`,
           link: '/bounces',
         },
       ]
@@ -107,92 +128,93 @@ export const RULES: RuleDefinition[] = [
   },
   {
     type: 'provider_block',
-    group: 'Zustellung',
-    title: 'Ein Anbieter blockt dich',
-    description: 'Ein Empfänger-Anbieter lehnt dich als Absender ab, etwa wegen Ruf, Blockliste oder fehlender Authentifizierung.',
+    group: m`Zustellung`,
+    title: m`Ein Anbieter blockt dich`,
+    description: m`Ein Empfänger-Anbieter lehnt dich als Absender ab, etwa wegen Ruf, Blockliste oder fehlender Authentifizierung.`,
     severity: 'critical',
     enabled: true,
-    fields: [field('count', 'Ab', 'Ablehnungen', 1, 500), field('hours', 'Zeitraum', 'Std.', 1, 72)],
+    fields: [field('count', m`Ab`, m`Ablehnungen`, 1, 500), field('hours', m`Zeitraum`, m`Std.`, 1, 72)],
     defaults: { count: 3, hours: 3 },
-    evaluate: (ctx, params, now) =>
-      ctx.db
-        .all<{ provider: string; category: string; n: number }>(
+    evaluate: async (ctx, params, now) =>
+      (
+        await ctx.db.all<{ provider: string; category: string; n: number }>(
           `SELECT provider, category, count(*) AS n FROM deliveries
            WHERE last_at >= ? AND status IN ('bounced', 'expired', 'deferred') AND kind = 'block' AND direction IN ('out', 'forward') AND category <> 'suppressed'
-           GROUP BY provider, category HAVING n >= ?`,
+           GROUP BY provider, category HAVING count(*) >= ?`,
           [now - params.hours! * HOUR, params.count!],
         )
-        .map((row) => ({
-          subject: `${row.provider}:${row.category}`,
-          title: `${PROVIDERS[row.provider] ?? row.provider} lehnt Nachrichten ab`,
-          detail: `${FAILURES[row.category as FailureCategory]?.title ?? row.category}: ${plural(row.n, 'Ablehnung', 'Ablehnungen')} in ${params.hours === 1 ? 'einer Stunde' : `${params.hours} Stunden`}.`,
-          link: `/bounces?provider=${row.provider}`,
-        })),
+      ).map((row) => ({
+        subject: `${row.provider}:${row.category}`,
+        title: m`${PROVIDERS[row.provider] ?? row.provider} lehnt Nachrichten ab`,
+        detail: m`${FAILURES[row.category as FailureCategory]?.title ?? row.category}: ${plural(row.n, m`Ablehnung`, m`Ablehnungen`)} in ${duration(params.hours! * HOUR)}.`,
+        link: `/bounces?provider=${row.provider}`,
+      })),
   },
   {
     type: 'sender_spike',
-    group: 'Zustellung',
-    title: 'Postfach sendet auffällig viel',
-    description: 'Deutet oft auf ein gestohlenes Passwort hin.',
+    group: m`Zustellung`,
+    title: m`Postfach sendet auffällig viel`,
+    description: m`Deutet oft auf ein gestohlenes Passwort hin.`,
     severity: 'critical',
     enabled: true,
-    fields: [field('count', 'Ab', 'Empfängern je Stunde', 10, 10_000, 10)],
+    fields: [field('count', m`Ab`, m`Empfängern je Stunde`, 10, 10_000, 10)],
     defaults: { count: 200 },
-    evaluate: (ctx, params, now) =>
-      ctx.db
-        .all<{ user: string; n: number }>(
-          `SELECT m.user AS user, count(*) AS n FROM messages m JOIN deliveries d ON d.message = m.id
-           WHERE m.first_at >= ? AND m.user IS NOT NULL AND d.direction = 'out' GROUP BY m.user HAVING n >= ?`,
+    evaluate: async (ctx, params, now) =>
+      (
+        await ctx.db.all<{ login: string; n: number }>(
+          `SELECT m.login AS login, count(*) AS n FROM messages m JOIN deliveries d ON d.message = m.id
+           WHERE m.first_at >= ? AND m.login IS NOT NULL AND d.direction = 'out' GROUP BY m.login HAVING count(*) >= ?`,
           [now - HOUR, params.count!],
         )
-        .map((row) => ({
-          subject: row.user,
-          title: `${row.user} sendet ungewöhnlich viel`,
-          detail: `${count(row.n)} Empfänger in der letzten Stunde. Prüfe, ob das Passwort noch sicher ist.`,
-          link: `/nachrichten?q=${encodeURIComponent(row.user)}`,
-        })),
+      ).map((row) => ({
+        subject: row.login,
+        title: m`${row.login} sendet ungewöhnlich viel`,
+        detail: m`${row.n} Empfänger in der letzten Stunde. Prüfe, ob das Passwort noch sicher ist.`,
+        link: `/nachrichten?q=${encodeURIComponent(row.login)}`,
+      })),
   },
   {
     type: 'outbound_spam',
-    group: 'Zustellung',
-    title: 'Eigener Versand sieht nach Spam aus',
-    description: 'Rspamd stuft Nachrichten angemeldeter Postfächer als Spam ein.',
+    group: m`Zustellung`,
+    title: m`Eigener Versand sieht nach Spam aus`,
+    description: m`Rspamd stuft Nachrichten angemeldeter Postfächer als Spam ein.`,
     severity: 'warning',
     enabled: true,
-    fields: [field('count', 'Ab', 'Nachrichten je Stunde', 1, 500)],
+    fields: [field('count', m`Ab`, m`Nachrichten je Stunde`, 1, 500)],
     defaults: { count: 3 },
-    evaluate: (ctx, params, now) =>
-      ctx.db
-        .all<{ user: string; n: number }>(
-          "SELECT user, count(*) AS n FROM scans WHERE at >= ? AND user IS NOT NULL AND action IN ('reject', 'add header', 'rewrite subject') GROUP BY user HAVING n >= ?",
+    evaluate: async (ctx, params, now) =>
+      (
+        await ctx.db.all<{ login: string; n: number }>(
+          `SELECT login, count(*) AS n FROM scans
+           WHERE at >= ? AND login IS NOT NULL AND action IN ('reject', 'add header', 'rewrite subject') GROUP BY login HAVING count(*) >= ?`,
           [now - HOUR, params.count!],
         )
-        .map((row) => ({
-          subject: row.user,
-          title: `Nachrichten von ${row.user} wirken wie Spam`,
-          detail: `Rspamd hat in der letzten Stunde ${plural(row.n, 'Nachricht', 'Nachrichten')} beanstandet.`,
-          link: `/rspamd?view=history&q=${encodeURIComponent(row.user)}`,
-        })),
+      ).map((row) => ({
+        subject: row.login,
+        title: m`Nachrichten von ${row.login} wirken wie Spam`,
+        detail: m`Rspamd hat in der letzten Stunde ${plural(row.n, m`Nachricht`, m`Nachrichten`)} beanstandet.`,
+        link: `/rspamd?view=history&q=${encodeURIComponent(row.login)}`,
+      })),
   },
   {
     type: 'silence',
-    group: 'Zustellung',
-    title: 'Kein Versand mehr',
-    description: 'Schlägt an, wenn über längere Zeit keine einzige Nachricht hinausging.',
+    group: m`Zustellung`,
+    title: m`Kein Versand mehr`,
+    description: m`Schlägt an, wenn über längere Zeit keine einzige Nachricht hinausging.`,
     severity: 'warning',
     enabled: false,
-    fields: [field('hours', 'Nach', 'Std.', 1, 168)],
+    fields: [field('hours', m`Nach`, m`Std.`, 1, 168)],
     defaults: { hours: 24 },
-    evaluate: (ctx, params, now) => {
-      const last = ctx.db.value<number | null>(
+    evaluate: async (ctx, params, now) => {
+      const last = await ctx.db.value<number | null>(
         "SELECT max(last_at) FROM deliveries WHERE direction IN ('out', 'forward') AND status IN ('delivered', 'relayed')",
       )
       if (!last || now - last < params.hours! * HOUR) return []
       return [
         {
           subject: 'all',
-          title: 'Seit längerem geht keine Nachricht hinaus',
-          detail: `Die letzte Zustellung liegt ${duration(now - last)} zurück.`,
+          title: m`Seit längerem geht keine Nachricht hinaus`,
+          detail: m`Die letzte Zustellung war ${ago(now - last)}.`,
           link: '/nachrichten?direction=out',
         },
       ]
@@ -200,12 +222,12 @@ export const RULES: RuleDefinition[] = [
   },
   {
     type: 'queue_size',
-    group: 'Warteschlange',
-    title: 'Warteschlange wächst',
-    description: 'Zu viele Nachrichten warten auf den nächsten Versuch.',
+    group: m`Warteschlange`,
+    title: m`Warteschlange wächst`,
+    description: m`Zu viele Nachrichten warten auf den nächsten Versuch.`,
     severity: 'warning',
     enabled: true,
-    fields: [field('count', 'Ab', 'Nachrichten', 1, 100_000)],
+    fields: [field('count', m`Ab`, m`Nachrichten`, 1, 100_000)],
     defaults: { count: 50 },
     evaluate: (ctx, params, now) => {
       const items = fresh<QueueItem[]>(ctx, 'queue', 10 * MINUTE, now)
@@ -214,8 +236,8 @@ export const RULES: RuleDefinition[] = [
       return [
         {
           subject: 'all',
-          title: `${count(items.length)} Nachrichten warten`,
-          detail: `Die älteste wartet seit ${durationSince(now - items[0]!.at)}.`,
+          title: m`${items.length} Nachrichten warten`,
+          detail: m`Die älteste wurde ${ago(now - items[0]!.at)} eingeliefert.`,
           link: '/warteschlange',
         },
       ]
@@ -223,12 +245,12 @@ export const RULES: RuleDefinition[] = [
   },
   {
     type: 'queue_age',
-    group: 'Warteschlange',
-    title: 'Nachricht hängt fest',
-    description: 'Eine einzelne Nachricht wartet schon zu lange.',
+    group: m`Warteschlange`,
+    title: m`Nachricht hängt fest`,
+    description: m`Eine einzelne Nachricht wartet schon zu lange.`,
     severity: 'info',
     enabled: true,
-    fields: [field('hours', 'Nach', 'Std.', 1, 120)],
+    fields: [field('hours', m`Nach`, m`Std.`, 1, 120)],
     defaults: { hours: 12 },
     evaluate: (ctx, params, now) => {
       const items = fresh<QueueItem[]>(ctx, 'queue', 10 * MINUTE, now)
@@ -238,125 +260,133 @@ export const RULES: RuleDefinition[] = [
       return [
         {
           subject: 'all',
-          title: stuck.length === 1 ? 'Eine Nachricht hängt fest' : `${count(stuck.length)} Nachrichten hängen fest`,
-          detail: `An ${stuck[0]!.recipients[0]?.address ?? 'unbekannt'}, seit ${durationSince(now - stuck[0]!.at)}.`,
+          title: stuck.length === 1 ? m`Eine Nachricht hängt fest` : m`${stuck.length} Nachrichten hängen fest`,
+          detail: m`An ${stuck[0]!.recipients[0]?.address ?? m`Unbekannt`}, eingeliefert ${ago(now - stuck[0]!.at)}.`,
           link: '/warteschlange',
         },
       ]
     },
   },
   {
-    type: 'ses_status',
-    group: 'Amazon SES',
-    title: 'SES-Konto eingeschränkt',
-    description: 'Amazon prüft dein Konto oder hat den Versand gestoppt.',
+    type: 'service_status',
+    group: m`Versanddienste`,
+    title: m`Konto eingeschränkt`,
+    description: m`Der Versanddienst prüft dein Konto oder hat den Versand gestoppt.`,
     severity: 'critical',
     enabled: true,
     fields: [],
     defaults: {},
-    evaluate: (ctx, _, now) => {
-      const account = fresh<SesAccount>(ctx, 'ses.account', HOUR, now)
-      if (!account) return null
-      if (!account.sending || account.enforcement === 'SHUTDOWN')
-        return [
-          {
-            subject: 'account',
-            title: 'Amazon SES hat den Versand gestoppt',
-            detail: 'Über SES gehen keine Nachrichten mehr hinaus.',
-            link: '/ses',
-          },
-        ]
-      if (account.enforcement === 'PROBATION')
-        return [
-          {
-            subject: 'account',
-            title: 'Amazon SES prüft dein Konto',
-            detail: 'Senke Bounces und Beschwerden, sonst droht ein Versandstopp.',
-            link: '/ses',
-          },
-        ]
-      return []
-    },
+    evaluate: (ctx, _, now) =>
+      eachAccount(ctx, now, ({ name, link, subject }, account) => {
+        if (account.state === 'paused')
+          return [
+            { subject, title: m`${name} hat den Versand gestoppt`, detail: m`Über ${name} gehen keine Nachrichten mehr hinaus.`, link },
+          ]
+        if (account.state === 'review')
+          return [
+            { subject, title: m`${name} prüft dein Konto`, detail: m`Senke Bounces und Beschwerden, sonst droht ein Versandstopp.`, link },
+          ]
+        return []
+      }),
   },
   {
-    type: 'ses_bounce',
-    group: 'Amazon SES',
-    title: 'SES-Bounce-Rate',
-    description: 'Amazon empfiehlt unter 2 % und prüft Konten ab 5 %.',
+    type: 'service_bounce',
+    group: m`Versanddienste`,
+    title: m`Bounce-Rate beim Versanddienst`,
+    description: m`Die Bounce-Rate, die der Dienst selbst meldet. Üblich sind unter 2 %, ab 5 % drohen Einschränkungen.`,
     severity: 'warning',
     enabled: true,
-    fields: [field('percent', 'Grenze', '%', 0.5, 20, 0.5)],
+    fields: [field('percent', m`Grenze`, '%', 0.5, 20, 0.5)],
     defaults: { percent: 2 },
-    evaluate: (ctx, params, now) => {
-      const account = fresh<SesAccount>(ctx, 'ses.account', HOUR, now)
-      if (!account) return null
-      const rate = account.bounceRate
-      if (rate === null || rate * 100 < params.percent!) return []
-      return [
-        {
-          subject: 'account',
-          title: `SES-Bounce-Rate bei ${percent(rate)}`,
-          detail: 'Ab 5 % stellt Amazon das Konto unter Beobachtung.',
-          link: '/ses',
-          ...(rate >= 0.05 ? { severity: 'critical' as const } : {}),
-        },
-      ]
-    },
+    evaluate: (ctx, params, now) =>
+      eachAccount(ctx, now, ({ name, link, subject }, { bounceRate: rate }) =>
+        rate === null || rate * 100 < params.percent!
+          ? []
+          : [
+              {
+                subject,
+                title: m`Bounce-Rate bei ${name} liegt bei ${percent(rate)}`,
+                detail: m`Ab 5 % schränken Versanddienste Konten oft ein.`,
+                link,
+                ...(rate >= 0.05 ? { severity: 'critical' as const } : {}),
+              },
+            ],
+      ),
   },
   {
-    type: 'ses_complaint',
-    group: 'Amazon SES',
-    title: 'SES-Beschwerderate',
-    description: 'Empfänger markieren deine Nachrichten als Spam. Amazon empfiehlt unter 0,1 %.',
+    type: 'service_complaint',
+    group: m`Versanddienste`,
+    title: m`Beschwerderate beim Versanddienst`,
+    description: m`Empfänger markieren deine Nachrichten als Spam. Üblich sind unter 0,1 %.`,
     severity: 'critical',
     enabled: true,
-    fields: [field('percent', 'Grenze', '%', 0.01, 5, 0.01)],
+    fields: [field('percent', m`Grenze`, '%', 0.01, 5, 0.01)],
     defaults: { percent: 0.1 },
-    evaluate: (ctx, params, now) => {
-      const account = fresh<SesAccount>(ctx, 'ses.account', HOUR, now)
-      if (!account) return null
-      const rate = account.complaintRate
-      if (rate === null || rate * 100 < params.percent!) return []
-      return [
-        {
-          subject: 'account',
-          title: `SES-Beschwerderate bei ${percent(rate, 2)}`,
-          detail: 'Zu viele Empfänger melden deine Nachrichten als Spam.',
-          link: '/ses',
-        },
-      ]
-    },
+    evaluate: (ctx, params, now) =>
+      eachAccount(ctx, now, ({ name, link, subject }, { complaintRate: rate }) =>
+        rate === null || rate * 100 < params.percent!
+          ? []
+          : [
+              {
+                subject,
+                title: m`Beschwerderate bei ${name} liegt bei ${percent(rate, 2)}`,
+                detail: m`Zu viele Empfänger melden deine Nachrichten als Spam.`,
+                link,
+              },
+            ],
+      ),
   },
   {
-    type: 'ses_quota',
-    group: 'Amazon SES',
-    title: 'SES-Kontingent fast verbraucht',
-    description: 'Anteil am Versandlimit der letzten 24 Stunden.',
+    type: 'service_quota',
+    group: m`Versanddienste`,
+    title: m`Kontingent fast verbraucht`,
+    description: m`Anteil am Versandlimit, das dein Tarif oder der Dienst vorgibt.`,
     severity: 'warning',
     enabled: true,
-    fields: [field('percent', 'Ab', '%', 10, 100, 5)],
+    fields: [field('percent', m`Ab`, '%', 10, 100, 5)],
     defaults: { percent: 80 },
-    evaluate: (ctx, params, now) => {
-      const account = fresh<SesAccount>(ctx, 'ses.account', HOUR, now)
-      if (!account) return null
-      if (account.max24h <= 0) return []
-      const share = account.sent24h / account.max24h
-      if (share * 100 < params.percent!) return []
-      return [
-        {
-          subject: 'account',
-          title: `SES-Kontingent zu ${percent(share, 0)} verbraucht`,
-          detail: `${count(account.sent24h)} von ${count(account.max24h)} Nachrichten in 24 Stunden.`,
-          link: '/ses',
-        },
-      ]
+    evaluate: (ctx, params, now) =>
+      eachAccount(ctx, now, ({ name, link, subject }, { quota }) => {
+        if (!quota?.limit) return []
+        const share = quota.used / quota.limit
+        if (share * 100 < params.percent!) return []
+        return [
+          {
+            subject,
+            title: m`Kontingent bei ${name} zu ${percent(share, 0)} verbraucht`,
+            detail: m`${quota.used} von ${quota.limit} Nachrichten.`,
+            link,
+          },
+        ]
+      }),
+  },
+  {
+    type: 'service_domain',
+    group: m`Versanddienste`,
+    title: m`Domain ist nicht mehr bestätigt`,
+    description: m`Ein Versanddienst erkennt eine deiner Domains nicht oder nicht mehr an.`,
+    severity: 'warning',
+    enabled: true,
+    fields: [],
+    defaults: {},
+    evaluate: (ctx) => {
+      const own = new Set(ownDomains(ctx))
+      return ctx.services
+        .domains()
+        .filter(({ domain }) => domain.state === 'failed' && own.has(domain.name))
+        .map(({ service, domain }) => ({
+          subject: `${service.id}:${domain.name}`,
+          title: m`${service.name} erkennt ${domain.name} nicht an`,
+          detail: m`Prüfe die DNS-Einträge, die der Dienst verlangt.`,
+          link: `/domains?domain=${domain.name}`,
+        }))
     },
   },
   {
     type: 'blocklist',
-    group: 'Ruf',
-    title: 'Auf einer Blockliste',
-    description: 'Deine Server-IP oder eine Domain wurde gelistet.',
+    group: m`Ruf`,
+    title: m`Auf einer Blockliste`,
+    description: m`Deine Server-IP oder eine Domain wurde gelistet.`,
     severity: 'warning',
     enabled: true,
     fields: [],
@@ -369,8 +399,8 @@ export const RULES: RuleDefinition[] = [
           .filter((result) => result.state === 'listed')
           .map((result) => ({
             subject: `${target}:${result.list}`,
-            title: `${target} steht auf ${result.title}`,
-            detail: result.reason ?? `Antwort der Liste: ${result.code}`,
+            title: m`${target} steht auf ${result.title}`,
+            detail: result.reason ?? m`Antwort der Liste: ${result.code}`,
             link: '/blocklisten',
             ...(MAJOR_LISTS.has(result.list) ? { severity: 'critical' as const } : {}),
           })),
@@ -379,9 +409,9 @@ export const RULES: RuleDefinition[] = [
   },
   {
     type: 'dns',
-    group: 'Ruf',
-    title: 'DNS-Eintrag fehlt oder ist falsch',
-    description: 'SPF, DKIM, DMARC, MX, Reverse DNS oder die Adresse des Mailservers stimmen nicht mehr.',
+    group: m`Ruf`,
+    title: m`DNS-Eintrag fehlt oder ist falsch`,
+    description: m`SPF, DKIM, DMARC, MX, Reverse DNS oder die Adresse des Mailservers stimmen nicht mehr.`,
     severity: 'warning',
     enabled: true,
     fields: [],
@@ -397,7 +427,7 @@ export const RULES: RuleDefinition[] = [
           .filter((check) => check.state === 'fail' && !isWaiting(check))
           .map((check) => ({
             subject: `${report.domain}:${check.id}`,
-            title: `${check.title} für ${report.domain} ist fehlerhaft`,
+            title: m`${check.title} für ${report.domain} ist fehlerhaft`,
             detail: check.summary,
             link: `/domains?domain=${report.domain}`,
           })),
@@ -407,7 +437,7 @@ export const RULES: RuleDefinition[] = [
         if (address.state === 'fail')
           findings.push({
             subject: `ptr:${address.ip}`,
-            title: `Reverse DNS für ${address.ip} ist fehlerhaft`,
+            title: m`Reverse DNS für ${address.ip} ist fehlerhaft`,
             detail: address.summary,
             link: '/domains',
             severity: 'critical',
@@ -417,7 +447,7 @@ export const RULES: RuleDefinition[] = [
         if (check.state === 'fail' && !isWaiting(check))
           findings.push({
             subject: `server:${check.id}`,
-            title: `${check.title} für ${server!.hostname} ist fehlerhaft`,
+            title: m`${check.title} für ${server!.hostname} ist fehlerhaft`,
             detail: check.summary,
             link: '/domains',
             ...(check.id === 'address' ? { severity: 'critical' as const } : {}),
@@ -428,37 +458,49 @@ export const RULES: RuleDefinition[] = [
   },
   {
     type: 'dns_change',
-    group: 'Ruf',
-    title: 'DNS-Eintrag wurde geändert',
-    description: 'Ein geprüfter Eintrag sieht anders aus als vorher, obwohl ihn niemand in Relais geändert hat.',
+    group: m`Ruf`,
+    title: m`DNS-Eintrag wurde geändert`,
+    description: m`Ein geprüfter Eintrag sieht anders aus als vorher, obwohl ihn niemand in Relais geändert hat.`,
     severity: 'info',
     enabled: true,
     fields: [],
     defaults: {},
-    evaluate: (ctx, _, now) =>
-      ctx.db
-        .all<{ id: number; domain: string; record: string; before: string | null; after: string | null }>(
-          `SELECT c.id, c.domain, c.record, c.before, c.after FROM domain_changes c WHERE c.at >= ? AND NOT EXISTS (
-             SELECT 1 FROM dns_edits e WHERE e.at BETWEEN c.at - ? AND c.at
-               AND (e.name = c.domain OR substr(e.name, -length(c.domain) - 1) = '.' || c.domain OR instr(e.name, c.domain || '.') = 1)
-           ) ORDER BY c.at DESC LIMIT 50`,
-          [now - 6 * HOUR, 2 * HOUR],
+    evaluate: async (ctx, _, now) => {
+      const changes = await ctx.db.all<{
+        id: number
+        at: number
+        domain: string
+        record: string
+        before: string | null
+        after: string | null
+      }>('SELECT id, at, domain, record, before, after FROM domain_changes WHERE at >= ? ORDER BY at DESC LIMIT 50', [now - 6 * HOUR])
+      const edits = await ctx.db.all<{ at: number; name: string }>('SELECT at, name FROM dns_edits WHERE at >= ?', [now - 8 * HOUR])
+      const own = (change: { at: number; domain: string }) =>
+        edits.some(
+          ({ at, name }) =>
+            at <= change.at &&
+            at >= change.at - 2 * HOUR &&
+            (name === change.domain || name.endsWith(`.${change.domain}`) || name.startsWith(`${change.domain}.`)),
         )
+      return changes
+        .filter((change) => !own(change))
         .map((row) => ({
           subject: `change:${row.id}`,
-          title: row.after === null ? `${row.record} von ${row.domain} ist verschwunden` : `${row.record} von ${row.domain} wurde geändert`,
-          detail: `Vorher: ${row.before ?? 'kein Eintrag'}. Jetzt: ${row.after ?? 'kein Eintrag'}`.slice(0, 600),
+          title:
+            row.after === null ? m`${row.record} von ${row.domain} ist verschwunden` : m`${row.record} von ${row.domain} wurde geändert`,
+          detail: m`Vorher: ${row.before === null ? m`kein Eintrag` : brief(row.before)}. Jetzt: ${row.after === null ? m`kein Eintrag` : brief(row.after)}`,
           link: `/domains?domain=${row.domain}&view=history`,
-        })),
+        }))
+    },
   },
   {
     type: 'certificate',
-    group: 'Dienste',
-    title: 'Zertifikat läuft ab',
-    description: 'Prüft die Zertifikate aller Mail-Ports.',
+    group: m`Dienste`,
+    title: m`Zertifikat läuft ab`,
+    description: m`Prüft die Zertifikate aller Mail-Ports.`,
     severity: 'warning',
     enabled: true,
-    fields: [field('days', 'Vorlauf', 'Tage', 1, 60)],
+    fields: [field('days', m`Vorlauf`, m`Tage`, 1, 60)],
     defaults: { days: 14 },
     evaluate: (ctx, params, now) => {
       const probes = fresh<ProbeResult[]>(ctx, 'probes', 30 * MINUTE, now)
@@ -468,11 +510,11 @@ export const RULES: RuleDefinition[] = [
         const certificate = probe.tls?.certificate
         if (!certificate || seen.has(certificate.fingerprint)) continue
         const left = certificate.validTo - now
-        const place = `${probe.title}, Port ${probe.port}`
+        const place = m`${probe.title}, Port ${probe.port}`
         if (left <= 0)
           seen.set(certificate.fingerprint, {
             subject: certificate.fingerprint,
-            title: `Zertifikat für ${certificate.subject} ist abgelaufen`,
+            title: m`Zertifikat für ${certificate.subject} ist abgelaufen`,
             detail: place,
             link: '/dienste',
             severity: 'critical',
@@ -480,15 +522,15 @@ export const RULES: RuleDefinition[] = [
         else if (left <= params.days! * DAY)
           seen.set(certificate.fingerprint, {
             subject: certificate.fingerprint,
-            title: `Zertifikat für ${certificate.subject} läuft in ${durationSince(left)} ab`,
+            title: m`Zertifikat für ${certificate.subject} läuft ${ahead(left)} ab`,
             detail: place,
             link: '/dienste',
           })
         else if (!certificate.trusted)
           seen.set(certificate.fingerprint, {
             subject: certificate.fingerprint,
-            title: `Zertifikat für ${certificate.subject} wird nicht akzeptiert`,
-            detail: `${certificate.problem ?? 'Unbekannter Grund'} (${place})`,
+            title: m`Zertifikat für ${certificate.subject} wird nicht akzeptiert`,
+            detail: m`${certificate.problem ?? m`Unbekannter Grund`} (${place})`,
             link: '/dienste',
           })
       }
@@ -497,38 +539,38 @@ export const RULES: RuleDefinition[] = [
   },
   {
     type: 'service_down',
-    group: 'Dienste',
-    title: 'Dienst antwortet nicht',
-    description: 'SMTP, IMAP, POP3, Sieve oder die Weboberfläche ist von außen nicht erreichbar.',
+    group: m`Dienste`,
+    title: m`Dienst antwortet nicht`,
+    description: m`SMTP, IMAP, POP3, Sieve oder die Weboberfläche ist von außen nicht erreichbar.`,
     severity: 'critical',
     enabled: true,
-    fields: [field('checks', 'Nach', 'Fehlschlägen', 1, 10)],
+    fields: [field('checks', m`Nach`, m`Fehlschlägen`, 1, 10)],
     defaults: { checks: 2 },
-    evaluate: (ctx, params, now) => {
+    evaluate: async (ctx, params, now) => {
       const probes = fresh<ProbeResult[]>(ctx, 'probes', 30 * MINUTE, now)
       if (!probes) return null
-      return probes
-        .filter((probe) => {
-          if (probe.ok) return false
-          const recent = ctx.db.all<{ value: number }>(
-            "SELECT value FROM gauges WHERE metric = 'probe.ok' AND dim = ? ORDER BY ts DESC LIMIT ?",
-            [probe.id, params.checks!],
-          )
-          return recent.length >= params.checks! && recent.every((entry) => entry.value === 0)
-        })
-        .map((probe) => ({
-          subject: probe.id,
-          title: `${probe.title} antwortet nicht`,
-          detail: `Port ${probe.port}: ${probe.error ?? 'keine Antwort'}`,
-          link: '/dienste',
-        }))
+      const down: ProbeResult[] = []
+      for (const probe of probes) {
+        if (probe.ok) continue
+        const recent = await ctx.db.all<{ value: number }>(
+          "SELECT value FROM gauges WHERE metric = 'probe.ok' AND dim = ? ORDER BY ts DESC LIMIT ?",
+          [probe.id, params.checks!],
+        )
+        if (recent.length >= params.checks! && recent.every((entry) => entry.value === 0)) down.push(probe)
+      }
+      return down.map((probe) => ({
+        subject: probe.id,
+        title: m`${probe.title} antwortet nicht`,
+        detail: m`Port ${probe.port}: ${probe.error ?? m`keine Antwort`}`,
+        link: '/dienste',
+      }))
     },
   },
   {
     type: 'container_down',
-    group: 'Dienste',
-    title: 'Mailcow-Container läuft nicht',
-    description: 'Ein Container ist gestoppt oder startet ständig neu.',
+    group: m`Dienste`,
+    title: m`Mailcow-Container läuft nicht`,
+    description: m`Ein Container ist gestoppt oder startet ständig neu.`,
     severity: 'critical',
     enabled: true,
     fields: [],
@@ -540,20 +582,20 @@ export const RULES: RuleDefinition[] = [
         .filter((container) => container.state !== 'running')
         .map((container) => ({
           subject: container.name,
-          title: `Container ${container.name} läuft nicht`,
-          detail: `Zustand: ${container.state || 'unbekannt'}`,
+          title: m`Container ${container.name} läuft nicht`,
+          detail: m`Zustand: ${container.state || m`unbekannt`}`,
           link: '/dienste',
         }))
     },
   },
   {
     type: 'disk',
-    group: 'Dienste',
-    title: 'Speicherplatz wird knapp',
-    description: 'Belegung des Laufwerks, auf dem die Postfächer liegen.',
+    group: m`Dienste`,
+    title: m`Speicherplatz wird knapp`,
+    description: m`Belegung des Laufwerks, auf dem die Postfächer liegen.`,
     severity: 'warning',
     enabled: true,
-    fields: [field('percent', 'Ab', '%', 50, 99)],
+    fields: [field('percent', m`Ab`, '%', 50, 99)],
     defaults: { percent: 85 },
     evaluate: (ctx, params, now) => {
       const host = fresh<HostInfo>(ctx, 'host', 30 * MINUTE, now)
@@ -562,8 +604,8 @@ export const RULES: RuleDefinition[] = [
       return [
         {
           subject: 'vmail',
-          title: `Speicher zu ${host.disk.percent} % belegt`,
-          detail: `${host.disk.used} von ${host.disk.total} auf ${host.disk.device}`,
+          title: m`Speicher zu ${host.disk.percent} % belegt`,
+          detail: m`${{ bytes: host.disk.used }} von ${{ bytes: host.disk.total }} auf ${host.disk.device}`,
           link: '/dienste',
           ...(host.disk.percent >= 95 ? { severity: 'critical' as const } : {}),
         },
@@ -572,25 +614,25 @@ export const RULES: RuleDefinition[] = [
   },
   {
     type: 'roundtrip',
-    group: 'Dienste',
-    title: 'Testnachricht kommt nicht an',
-    description: 'Eine Testnachricht kam nicht oder zu langsam an.',
+    group: m`Dienste`,
+    title: m`Testnachricht kommt nicht an`,
+    description: m`Eine Testnachricht kam nicht oder zu langsam an.`,
     severity: 'critical',
     enabled: true,
-    fields: [field('seconds', 'Höchstens', 'Sek.', 5, 240, 5)],
+    fields: [field('seconds', m`Höchstens`, m`Sek.`, 5, 240, 5)],
     defaults: { seconds: 120 },
     evaluate: (ctx, params, now) => {
       if (!ctx.settings.get('roundtrip').enabled) return []
       const last = fresh<RoundtripRun[]>(ctx, 'roundtrip', DAY, now)?.[0]
       if (!last) return null
       if (!last.ok)
-        return [{ subject: 'all', title: 'Testnachricht kam nicht an', detail: last.error ?? 'Unbekannter Fehler', link: '/dienste' }]
+        return [{ subject: 'all', title: m`Testnachricht kam nicht an`, detail: last.error ?? m`Unbekannter Fehler`, link: '/dienste' }]
       if (last.deliverMs !== null && last.deliverMs > params.seconds! * 1000)
         return [
           {
             subject: 'all',
-            title: 'Zustellung ist langsam',
-            detail: `Die Testnachricht brauchte ${duration(last.deliverMs)}.`,
+            title: m`Zustellung ist langsam`,
+            detail: m`Die Testnachricht brauchte ${duration(last.deliverMs)}.`,
             link: '/dienste',
             severity: 'warning',
           },
@@ -600,12 +642,12 @@ export const RULES: RuleDefinition[] = [
   },
   {
     type: 'mailbox_quota',
-    group: 'Postfächer',
-    title: 'Postfach fast voll',
-    description: 'Volle Postfächer lehnen neue Nachrichten ab.',
+    group: m`Postfächer`,
+    title: m`Postfach fast voll`,
+    description: m`Volle Postfächer lehnen neue Nachrichten ab.`,
     severity: 'info',
     enabled: true,
-    fields: [field('percent', 'Ab', '%', 50, 100)],
+    fields: [field('percent', m`Ab`, '%', 50, 100)],
     defaults: { percent: 95 },
     evaluate: (ctx, params, now) => {
       const mailboxes = fresh<Mailbox[]>(ctx, 'mailboxes', HOUR, now)
@@ -614,45 +656,46 @@ export const RULES: RuleDefinition[] = [
         .filter((mailbox) => mailbox.active && mailbox.quota > 0 && (mailbox.used / mailbox.quota) * 100 >= params.percent!)
         .map((mailbox) => ({
           subject: mailbox.address,
-          title: `${mailbox.address} ist zu ${percent(mailbox.used / mailbox.quota, 0)} voll`,
-          detail: 'Neue Nachrichten werden bald abgewiesen.',
+          title: m`${mailbox.address} ist zu ${percent(mailbox.used / mailbox.quota, 0)} voll`,
+          detail: m`Neue Nachrichten werden bald abgewiesen.`,
           link: '/postfaecher',
         }))
     },
   },
   {
     type: 'login_attack',
-    group: 'Postfächer',
-    title: 'Viele falsche Passwörter',
-    description: 'Fehlgeschlagene Anmeldungen für ein bestehendes Postfach.',
+    group: m`Postfächer`,
+    title: m`Viele falsche Passwörter`,
+    description: m`Fehlgeschlagene Anmeldungen für ein bestehendes Postfach.`,
     severity: 'warning',
     enabled: true,
-    fields: [field('count', 'Ab', 'Versuchen je Stunde', 5, 5000, 5)],
+    fields: [field('count', m`Ab`, m`Versuchen je Stunde`, 5, 5000, 5)],
     defaults: { count: 30 },
-    evaluate: (ctx, params, now) => {
+    evaluate: async (ctx, params, now) => {
       const mailboxes = new Set((ctx.snapshots.data<Mailbox[]>('mailboxes') ?? []).map((mailbox) => mailbox.address))
-      return ctx.db
-        .all<{ user: string; n: number; sources: number }>(
-          'SELECT user, count(*) AS n, count(DISTINCT ip) AS sources FROM auth_failures WHERE at >= ? AND user IS NOT NULL GROUP BY user HAVING n >= ?',
+      return (
+        await ctx.db.all<{ login: string; n: number; sources: number }>(
+          'SELECT login, count(*) AS n, count(DISTINCT ip) AS sources FROM auth_failures WHERE at >= ? AND login IS NOT NULL GROUP BY login HAVING count(*) >= ?',
           [now - HOUR, params.count!],
         )
-        .filter((row) => mailboxes.has(row.user))
+      )
+        .filter((row) => mailboxes.has(row.login))
         .map((row) => ({
-          subject: row.user,
-          title: `Angriff auf ${row.user}`,
-          detail: `${count(row.n)} falsche Passwörter von ${plural(row.sources, 'Adresse', 'Adressen')} in einer Stunde.`,
+          subject: row.login,
+          title: m`Angriff auf ${row.login}`,
+          detail: m`${row.n} falsche Passwörter von ${plural(row.sources, m`Adresse`, m`Adressen`)} in einer Stunde.`,
           link: '/dienste?view=logins',
         }))
     },
   },
   {
     type: 'source_down',
-    group: 'Relais',
-    title: 'Datenquelle ausgefallen',
-    description: 'Mailcow, Rspamd oder Amazon SES liefert keine Daten mehr. Solange das so ist, sind andere Alarme blind.',
+    group: m`Relais`,
+    title: m`Datenquelle ausgefallen`,
+    description: m`Mailserver, Rspamd oder ein Versanddienst liefert keine Daten mehr. Solange das so ist, sind andere Alarme blind.`,
     severity: 'warning',
     enabled: true,
-    fields: [field('minutes', 'Nach', 'Min.', 2, 240)],
+    fields: [field('minutes', m`Nach`, m`Min.`, 2, 240)],
     defaults: { minutes: 10 },
     evaluate: (ctx, params, now) =>
       ctx.scheduler
@@ -667,8 +710,8 @@ export const RULES: RuleDefinition[] = [
         )
         .map((source) => ({
           subject: source.id,
-          title: `${source.title} liefert keine Daten`,
-          detail: source.lastError ?? 'Unbekannter Fehler',
+          title: m`${source.title} liefert keine Daten`,
+          detail: source.lastError ?? m`Unbekannter Fehler`,
           link: '/einstellungen?section=sources',
         })),
   },

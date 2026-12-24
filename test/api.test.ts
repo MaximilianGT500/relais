@@ -4,7 +4,7 @@ import { totpCode } from '../server/lib/crypto.ts'
 import { Browser, HOST, openRelais, PASSWORD, readPostfixFixture } from './helpers.ts'
 
 async function start(t: TestContext, env: NodeJS.ProcessEnv = {}) {
-  const relais = openRelais(env)
+  const relais = await openRelais(env)
   t.after(() => relais.close())
   const admin = new Browser(relais)
   await admin.ask('POST', '/api/setup', { code: relais.setupCode, name: 'Emi', password: PASSWORD })
@@ -12,7 +12,7 @@ async function start(t: TestContext, env: NodeJS.ProcessEnv = {}) {
 }
 
 test('die Einrichtung braucht den Code aus dem Protokoll und geht nur einmal', async (t) => {
-  const relais = openRelais()
+  const relais = await openRelais()
   t.after(() => relais.close())
   const browser = new Browser(relais)
   assert.equal((await browser.ask('GET', '/api/session')).body.state, 'setup')
@@ -61,7 +61,7 @@ test('Lesezugänge sehen alles, ändern aber nur ihr eigenes Konto', async (t) =
     ['POST', 'users', { name: 'Lea', password: PASSWORD, role: 'admin' }],
     ['PUT', 'users/2', { role: 'admin' }],
     ['POST', 'tokens', { name: 'x' }],
-    ['POST', 'test/mailcow', {}],
+    ['POST', 'test/server', {}],
   ] as const) {
     assert.equal((await viewer.ask(method, `/api/${path}`, body)).status, 403, path)
   }
@@ -141,33 +141,39 @@ test('gespeicherte Geheimnisse verlassen den Server nicht und bleiben beim Bearb
   const seen = await admin.ask('PUT', '/api/settings/rspamd', { url: 'http://127.0.0.1:2' })
   assert.deepEqual(seen.body.rspamd, { url: 'http://127.0.0.1:2', password: { set: true }, insecure: false })
   assert.equal(relais.ctx.settings.get('rspamd').password, 'streng-geheim')
-  assert.ok(!relais.ctx.db.value<string>("SELECT value FROM settings WHERE key = 'rspamd'")!.includes('streng-geheim'))
+  assert.ok(!(await relais.ctx.db.value<string>("SELECT value FROM settings WHERE key = 'rspamd'"))!.includes('streng-geheim'))
   assert.equal((await admin.ask('PUT', '/api/settings/rspamd', { url: 'ftp://example.net' })).status, 400)
   assert.equal((await admin.ask('PUT', '/api/settings/__proto__', {})).status, 404)
 })
 
 test('der SES-Eingang nimmt nur signierte Nachrichten an der geheimen Adresse an', async (t) => {
   const { relais, admin } = await start(t)
-  const path = relais.ctx.settings.get('ses').hookPath
+  const { services } = relais.ctx
+  const config = { region: 'eu-central-1', accessKeyId: 'AKIAEXAMPLE', secretAccessKey: 'geheim' }
+  const { id, hook } = await services.add({ type: 'ses', name: 'Amazon SES', enabled: true, config: { ...config, events: 'none' } })
   const stranger = new Browser(relais)
-  assert.equal((await stranger.ask('POST', path, {})).status, 404)
-  await admin.ask('PUT', '/api/settings/ses', { enabled: true, events: 'webhook' })
+  assert.equal((await stranger.ask('POST', `/hooks/ses/${hook}`, {})).status, 404)
+  await services.remove(id)
+  const service = await services.add({ type: 'ses', name: 'Amazon SES', enabled: true, config: { ...config, events: 'webhook' } })
+  const path = `/hooks/ses/${service.hook}`
   assert.equal((await stranger.ask('POST', '/hooks/ses/geraten', {})).status, 404)
+  assert.equal((await stranger.ask('POST', `/hooks/brevo/${service.hook}`, {})).status, 404)
   assert.equal((await stranger.ask('POST', path, { Type: 'Notification' })).status, 403)
-  await admin.ask('PUT', '/api/settings/ses', { hookPath: '/hooks/ses/einfach' })
   await admin.ask('PUT', '/api/settings/general', { publicUrl: 'https://relais.example.com/' })
-  assert.equal((await admin.ask('GET', '/api/ses')).body.intake.hook, `https://relais.example.com${path}`)
+  const shown = (await admin.ask('GET', `/api/sending/${service.id}`)).body.item
+  assert.equal(shown.hook, `https://relais.example.com${path}`)
+  assert.deepEqual(shown.config.secretAccessKey, { set: true })
   await admin.ask('POST', '/api/users', { name: 'Mia', password: PASSWORD, role: 'viewer' })
   await stranger.login('Mia')
-  assert.equal((await stranger.ask('GET', '/api/ses')).body.intake.hook, null)
-  assert.equal(relais.ctx.settings.get('ses').hookPath, path)
+  assert.equal((await stranger.ask('GET', `/api/sending/${service.id}`)).body.item.hook, null)
+  assert.equal((await stranger.ask('DELETE', `/api/sending/${service.id}`)).status, 403)
 })
 
 test('die Liste blättert lückenlos und ohne Doppelte', async (t) => {
   const { relais, admin } = await start(t)
   const newest = Math.max(...readPostfixFixture().map((line) => line.time))
   const shift = Date.now() - newest - 1000
-  relais.ctx.postfix.ingest(readPostfixFixture().map((line) => ({ ...line, time: line.time + shift })))
+  await relais.ctx.postfix.ingest(readPostfixFixture().map((line) => ({ ...line, time: line.time + shift })))
   const all = (await admin.ask('GET', '/api/deliveries?range=24h&limit=1000')).body.items as { id: number }[]
   const paged: number[] = []
   let cursor = ''
@@ -186,18 +192,18 @@ test('die Liste blättert lückenlos und ohne Doppelte', async (t) => {
 test('die Suche nimmt Sonderzeichen wörtlich', async (t) => {
   const { relais, admin } = await start(t)
   const now = Date.now()
-  const id = relais.ctx.ledger.createMessage({
-    source: 'mailcow',
+  const id = await relais.ctx.ledger.createMessage({
+    source: 'server',
     direction: 'out',
     status: 'delivered',
     first_at: now,
     sender: 'emi@example.com',
     subject: '=HYPERLINK("https://example.net";"100% sicher")',
   })
-  relais.ctx.ledger.createDelivery({
+  await relais.ctx.ledger.createDelivery({
     message: id,
     rcpt: 'mia_test@example.net',
-    source: 'mailcow',
+    source: 'server',
     direction: 'out',
     status: 'delivered',
     provider: 'other',

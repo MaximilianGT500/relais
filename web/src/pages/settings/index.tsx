@@ -3,11 +3,12 @@ import type { SettingsOverview } from '@shared/views.ts'
 import { SECTIONS } from '../../app/nav.ts'
 import { useAdmin } from '../../app/session.tsx'
 import { useApi } from '../../lib/api.ts'
+import { t } from '../../lib/i18n.ts'
 import { useFilters } from '../../lib/search.ts'
 import { Select } from '../../ui/controls.tsx'
 import { cx } from '../../ui/cx.ts'
 import { Loaded, Page } from '../../ui/layout.tsx'
-import { ChecksPanel, MailcowPanel, ReportsPanel, RoundtripPanel, RspamdPanel, SesPanel } from './connections.tsx'
+import { ChecksPanel, ReportsPanel, RoundtripPanel, RspamdPanel, ServerPanel } from './connections.tsx'
 import { DnsPanel } from './dns.tsx'
 import { AccessPanel, AccountPanel, AuditPanel, DataPanel, NoticesPanel, SourcesPanel } from './system.tsx'
 
@@ -15,8 +16,6 @@ function Content({ section, data }: { section: string; data: SettingsOverview })
   switch (section) {
     case 'rspamd':
       return <RspamdPanel settings={data.settings} />
-    case 'ses':
-      return <SesPanel settings={data.settings} />
     case 'dns':
       return <DnsPanel />
     case 'checks':
@@ -36,7 +35,7 @@ function Content({ section, data }: { section: string; data: SettingsOverview })
     case 'audit':
       return <AuditPanel data={data} />
     default:
-      return <MailcowPanel settings={data.settings} />
+      return <ServerPanel settings={data.settings} />
   }
 }
 
@@ -47,9 +46,9 @@ export function Settings() {
   const section = sections.some((entry) => entry.id === search.section) ? search.section! : sections[0]!.id
   const settings = useApi<SettingsOverview>('settings', {}, { enabled: admin, every: section === 'sources' ? 5000 : 60_000 })
   return (
-    <Page title="Einstellungen">
+    <Page title={t`Einstellungen`}>
       <div className="border-t border-line pt-6 lg:grid lg:grid-cols-[176px_minmax(0,1fr)] lg:gap-14">
-        <nav aria-label="Bereiche" className="max-lg:hidden">
+        <nav aria-label={t`Bereiche`} className="max-lg:hidden">
           <ul className="sticky top-6 grid">
             {sections.map((entry) => (
               <li key={entry.id}>
@@ -71,7 +70,7 @@ export function Settings() {
         </nav>
         <div className="mb-8 lg:hidden">
           <Select
-            label="Bereich"
+            label={t`Bereich`}
             className="w-full"
             value={section}
             onChange={(value) => setFilters({ section: value })}

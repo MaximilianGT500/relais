@@ -4,6 +4,7 @@ import type { LogLine } from '@shared/types.ts'
 import type { LogPage } from '@shared/views.ts'
 import { get, useApi } from '../lib/api.ts'
 import { dayTitle, timeSeconds } from '../lib/format.ts'
+import { t } from '../lib/i18n.ts'
 import { useFilters } from '../lib/search.ts'
 import { Button, SearchField, Select, Switch } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
@@ -11,10 +12,11 @@ import { Empty, Loading, Page, Problem } from '../ui/layout.tsx'
 
 const SERVICES: Record<string, string> = {
   postfix: 'Postfix',
+  stalwart: 'Stalwart',
   dovecot: 'Dovecot',
   sogo: 'SOGo',
   netfilter: 'Fail2ban',
-  acme: 'Zertifikate',
+  acme: t`Zertifikate`,
   watchdog: 'Watchdog',
   autodiscover: 'Autodiscover',
   api: 'API',
@@ -56,34 +58,34 @@ export function Logs() {
   const change = (patch: Parameters<typeof setFilters>[0]) => setFilters(patch, { replace: true })
 
   return (
-    <Page title="Protokolle">
+    <Page title={t`Protokolle`}>
       <div className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2">
         <SearchField
           value={q}
           onChange={(value) => change({ q: value })}
-          placeholder="Text, Adresse, IP oder Queue-ID"
+          placeholder={t`Text, Adresse, IP oder Queue-ID`}
           className="w-full sm:w-[320px]"
         />
         <Select
-          label="Dienst"
+          label={t`Dienst`}
           value={service ?? 'all'}
           onChange={(value) => change({ service: value === 'all' ? '' : value })}
           options={[
-            { value: 'all', label: 'Alle Dienste' },
+            { value: 'all', label: t`Alle Dienste` },
             ...(services.data?.services ?? []).map((row) => ({ value: row.service, label: SERVICES[row.service] ?? row.service })),
           ]}
         />
         <label className="flex items-center gap-2.5 text-sm text-soft">
           <Switch
-            label="Nur Auffälliges"
+            label={t`Nur Auffälliges`}
             checked={priority === 'problem'}
             onChange={(value) => change({ priority: value ? 'problem' : '' })}
           />
-          Nur Auffälliges
+          {t`Nur Auffälliges`}
         </label>
         <label className="flex items-center gap-2.5 text-sm text-soft">
-          <Switch label="Neue Zeilen nachladen" checked={follow} onChange={setFollow} />
-          Neue Zeilen nachladen
+          <Switch label={t`Neue Zeilen nachladen`} checked={follow} onChange={setFollow} />
+          {t`Neue Zeilen nachladen`}
         </label>
       </div>
       {logs.isPending ? (
@@ -91,13 +93,13 @@ export function Logs() {
       ) : logs.error && lines.length === 0 ? (
         <Problem error={logs.error} retry={() => void logs.refetch()} />
       ) : lines.length === 0 ? (
-        <Empty title={q || service || priority ? 'Keine Zeile passt zu diesen Filtern' : 'Noch keine Protokolle'}>
+        <Empty title={q || service || priority ? t`Keine Zeile passt zu diesen Filtern` : t`Noch keine Protokolle`}>
           {!(q || service || priority) &&
-            'Sobald Mailcow verbunden ist, liest Relais mit. Ob Protokolle gespeichert werden, legst du in den Einstellungen fest.'}
+            t`Sobald dein Mailserver verbunden ist, liest Relais mit. Ob Protokolle gespeichert werden, legst du in den Einstellungen fest.`}
         </Empty>
       ) : (
         <>
-          <ol className="font-mono text-xs leading-5" aria-label="Protokollzeilen, neueste zuerst">
+          <ol className="font-mono text-xs leading-5" aria-label={t`Protokollzeilen, neueste zuerst`}>
             {lines.map((line, index) => {
               const before = lines[index - 1]
               const day = dayTitle(line.at)
@@ -109,7 +111,7 @@ export function Logs() {
                       {day}
                     </div>
                   )}
-                  <div className="grid gap-x-5 border-b border-line/70 py-1 hover:bg-sheet md:grid-cols-[64px_176px_minmax(0,1fr)]">
+                  <div className="grid grid-cols-1 gap-x-5 border-b border-line/70 py-1 hover:bg-sheet md:grid-cols-[64px_176px_minmax(0,1fr)]">
                     <span className="text-faint">{timeSeconds(line.at)}</span>
                     <span className="truncate text-soft max-md:hidden" title={line.program}>
                       {line.program}
@@ -139,9 +141,7 @@ export function Logs() {
             })}
           </ol>
           {logs.hasNextPage && (
-            <Button className="mt-6" busy={logs.isFetchingNextPage} onClick={() => void logs.fetchNextPage()}>
-              Ältere laden
-            </Button>
+            <Button className="mt-6" busy={logs.isFetchingNextPage} onClick={() => void logs.fetchNextPage()}>{t`Ältere laden`}</Button>
           )}
         </>
       )}

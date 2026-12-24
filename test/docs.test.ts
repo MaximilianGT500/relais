@@ -83,7 +83,9 @@ test('Verweise in den Anleitungen führen ans Ziel', () => {
 test('Verweise in Vorlagen und Beispielen führen ans Ziel', () => {
   const files = [
     '.env.example',
+    '.env.en.example',
     'install.sh',
+    'docker/relais-host',
     ...readdirSync(join(ROOT, '.github/ISSUE_TEMPLATE')).map((name) => `.github/ISSUE_TEMPLATE/${name}`),
   ]
   const problems = files.flatMap((path) =>
@@ -92,23 +94,27 @@ test('Verweise in Vorlagen und Beispielen führen ans Ziel', () => {
   assert.deepEqual(problems.filter(Boolean), [])
 })
 
-test('jede Umgebungsvariable steht in der Vorlage und in der Anleitung', () => {
-  const template = new Set([...read('.env.example').matchAll(/^(?:# )?([A-Z_]+)=/gm)].map((match) => match[1]!))
-  const guide = read('docs/env.md')
-  const known = new Set([...configured(), ...composed(), ...READ_BY_COMPOSE])
-  assert.deepEqual(
-    [...known].filter((name) => !INSIDE_CONTAINER.has(name) && !template.has(name)),
-    [],
-  )
-  assert.deepEqual(
-    [...known].filter((name) => !guide.includes(`\`${name}\``)),
-    [],
-  )
-  assert.deepEqual(
-    [...template].filter((name) => !known.has(name)),
-    [],
-  )
-})
+for (const [language, template, guide] of [
+  ['deutsch', '.env.example', 'docs/env.md'],
+  ['englisch', '.env.en.example', 'docs/en/env.md'],
+] as const)
+  test(`jede Umgebungsvariable steht in der Vorlage und in der Anleitung, ${language}`, () => {
+    const listed = new Set([...read(template).matchAll(/^(?:# )?([A-Z_]+)=/gm)].map((match) => match[1]!))
+    const text = read(guide)
+    const known = new Set([...configured(), ...composed(), ...READ_BY_COMPOSE])
+    assert.deepEqual(
+      [...known].filter((name) => !INSIDE_CONTAINER.has(name) && !listed.has(name)),
+      [],
+    )
+    assert.deepEqual(
+      [...known].filter((name) => !text.includes(`\`${name}\``)),
+      [],
+    )
+    assert.deepEqual(
+      [...listed].filter((name) => !known.has(name)),
+      [],
+    )
+  })
 
 test('die Version ist überall dieselbe', () => {
   const { version } = JSON.parse(read('package.json')) as { version: string }

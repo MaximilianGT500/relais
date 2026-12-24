@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createSign } from 'node:crypto'
 import { test } from 'node:test'
-import { canonical, isSnsUrl, readEnvelope, type SnsEnvelope } from '../server/sources/sns.ts'
+import { canonical, isSnsUrl, readEnvelope, type SnsEnvelope } from '../server/services/sns.ts'
 import { issueCertificate } from './certificate.ts'
 
 const NOW = Date.UTC(2026, 11, 23)

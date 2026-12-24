@@ -6,6 +6,7 @@ import type { IncidentOverview } from '@shared/views.ts'
 import { useAdmin } from '../app/session.tsx'
 import { send, useApi, useSend } from '../lib/api.ts'
 import { ago, moment, plural, span, stamp } from '../lib/format.ts'
+import { say, speech, t } from '../lib/i18n.ts'
 import { useFilters } from '../lib/search.ts'
 import { Button, Checkbox, Field, Input, SecretInput, Select, Switch } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
@@ -20,7 +21,7 @@ function Open({ data }: { data: IncidentOverview }) {
   const admin = useAdmin()
   const ack = useSend((input: { id: number; done: boolean }) => send('POST', `incidents/${input.id}/ack`, { done: input.done }), TOUCHES)
   if (data.open.length === 0)
-    return <Empty title="Nichts offen">Relais prüft alle 30 Sekunden. Sobald eine Regel anschlägt, steht es hier.</Empty>
+    return <Empty title={t`Nichts offen`}>{t`Relais prüft alle 30 Sekunden. Sobald eine Regel anschlägt, steht es hier.`}</Empty>
   return (
     <ul>
       {data.open.map((incident) => {
@@ -34,11 +35,11 @@ function Open({ data }: { data: IncidentOverview }) {
               <SeverityMark severity={incident.severity} />
             </span>
             <div className="min-w-0">
-              <h2 className={cx('text-lg font-medium', incident.ackAt !== null && 'text-soft')}>{incident.title}</h2>
-              <p className="mt-0.5 max-w-prose text-soft">{incident.detail}</p>
+              <h2 className={cx('text-lg font-medium', incident.ackAt !== null && 'text-soft')}>{say(incident.title)}</h2>
+              <p className="mt-0.5 max-w-prose text-soft">{say(incident.detail)}</p>
               <p className="mt-2 text-sm text-faint">
-                {severityTitle(incident.severity)}, seit {span(Date.now() - incident.openedAt)}
-                {incident.ackAt !== null && `, gesehen von ${incident.ackBy}`}
+                {t`${severityTitle(incident.severity)}, seit ${span(Date.now() - incident.openedAt)}`}
+                {incident.ackAt !== null && t`, gesehen von ${incident.ackBy}`}
               </p>
             </div>
             <div className="flex items-start gap-2 max-md:col-start-2">
@@ -47,9 +48,7 @@ function Open({ data }: { data: IncidentOverview }) {
                   to={path}
                   search={Object.fromEntries(new URLSearchParams(query)) as never}
                   className="inline-flex h-8 items-center rounded-md border border-edge px-3 text-sm font-medium hover:border-faint hover:bg-raise"
-                >
-                  Ansehen
-                </Link>
+                >{t`Ansehen`}</Link>
               )}
               {admin && (
                 <Button
@@ -57,7 +56,7 @@ function Open({ data }: { data: IncidentOverview }) {
                   disabled={ack.isPending}
                   onClick={() => ack.mutate({ id: incident.id, done: incident.ackAt === null }, { onError: complain })}
                 >
-                  {incident.ackAt === null ? 'Als gesehen markieren' : 'Wieder als neu markieren'}
+                  {incident.ackAt === null ? t`Als gesehen markieren` : t`Wieder als neu markieren`}
                 </Button>
               )}
             </div>
@@ -90,7 +89,7 @@ function Amount({
   }
   return (
     <label className="inline-flex items-center gap-2 text-sm text-soft">
-      {field.label}
+      {say(field.label)}
       <input
         type="number"
         inputMode="decimal"
@@ -104,17 +103,17 @@ function Amount({
         onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
         className="num h-7 w-18 rounded-md border border-edge bg-transparent px-2 text-right text-ink hover:border-faint focus-visible:outline-offset-0 disabled:text-faint [&::-webkit-inner-spin-button]:hidden"
       />
-      {field.unit}
+      {speech.small(field.unit)}
     </label>
   )
 }
 
 const MUTES = [
-  { value: '0', label: 'Nicht stumm' },
-  { value: '1', label: 'Stumm für 1 Stunde' },
-  { value: '8', label: 'Stumm für 8 Stunden' },
-  { value: '24', label: 'Stumm für 1 Tag' },
-  { value: '168', label: 'Stumm für 1 Woche' },
+  { value: '0', label: t`Nicht stumm` },
+  { value: '1', label: t`Stumm für 1 Stunde` },
+  { value: '8', label: t`Stumm für 8 Stunden` },
+  { value: '24', label: t`Stumm für 1 Tag` },
+  { value: '168', label: t`Stumm für 1 Woche` },
 ]
 
 function Rule({ rule, channels }: { rule: RuleItem; channels: ChannelItem[] }) {
@@ -128,13 +127,18 @@ function Rule({ rule, channels }: { rule: RuleItem; channels: ChannelItem[] }) {
   const muted = rule.mutedUntil !== null && rule.mutedUntil > Date.now()
   return (
     <li className="grid grid-cols-[36px_minmax(0,1fr)] gap-x-4 border-b border-line py-4">
-      <Switch label={rule.title} checked={rule.enabled} disabled={!admin || save.isPending} onChange={(enabled) => update({ enabled })} />
+      <Switch
+        label={say(rule.title)}
+        checked={rule.enabled}
+        disabled={!admin || save.isPending}
+        onChange={(enabled) => update({ enabled })}
+      />
       <div className="min-w-0">
         <div className="flex flex-wrap items-baseline gap-x-3">
-          <h3 className={cx('font-medium', !rule.enabled && 'text-soft')}>{rule.title}</h3>
-          {rule.open > 0 && <span className="text-sm text-fail">{rule.open} offen</span>}
+          <h3 className={cx('font-medium', !rule.enabled && 'text-soft')}>{say(rule.title)}</h3>
+          {rule.open > 0 && <span className="text-sm text-fail">{plural(rule.open, t`offen|einer`, t`offen|mehrere`)}</span>}
         </div>
-        <p className="max-w-prose text-sm text-soft">{rule.description}</p>
+        <p className="max-w-prose text-sm text-soft">{say(rule.description)}</p>
         {rule.enabled && (
           <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2">
             {rule.fields.map((field) => (
@@ -151,23 +155,23 @@ function Rule({ rule, channels }: { rule: RuleItem; channels: ChannelItem[] }) {
                 <>
                   <Select
                     quiet
-                    label="Dringlichkeit"
+                    label={t`Dringlichkeit`}
                     value={rule.severity}
                     onChange={(severity: Severity) => update({ severity })}
                     options={[
-                      { value: 'critical', label: 'Kritisch' },
-                      { value: 'warning', label: 'Warnung' },
-                      { value: 'info', label: 'Hinweis' },
+                      { value: 'critical', label: t`Kritisch` },
+                      { value: 'warning', label: t`Warnung` },
+                      { value: 'info', label: t`Hinweis` },
                     ]}
                   />
                   <Select
                     quiet
-                    label="Stummschalten"
+                    label={t`Stummschalten`}
                     value={muted ? 'muted' : '0'}
                     onChange={(value) =>
                       value !== 'muted' && update({ mutedUntil: value === '0' ? null : Date.now() + Number(value) * 3_600_000 })
                     }
-                    options={muted ? [{ value: 'muted', label: `Stumm bis ${moment(rule.mutedUntil!)}` }, ...MUTES] : MUTES}
+                    options={muted ? [{ value: 'muted', label: t`Stumm bis ${moment(rule.mutedUntil!)}` }, ...MUTES] : MUTES}
                   />
                 </>
               ) : (
@@ -202,21 +206,18 @@ function Rule({ rule, channels }: { rule: RuleItem; channels: ChannelItem[] }) {
 }
 
 function Rules({ data }: { data: IncidentOverview }) {
-  const groups = [...new Set(data.rules.map((rule) => rule.group))]
+  const groups = [...new Set(data.rules.map((rule) => say(rule.group)))]
   return (
     <>
       {data.channels.length === 0 && (
-        <p className="max-w-prose pt-6 text-soft">
-          Alarme erscheinen bisher nur hier in Relais. Lege unter „Kanäle“ fest, wohin sie zusätzlich gehen sollen, zum Beispiel nach
-          Discord oder auf dein Handy.
-        </p>
+        <p className="max-w-prose pt-6 text-soft">{t`Alarme erscheinen bisher nur hier in Relais. Lege unter „Kanäle“ fest, wohin sie zusätzlich gehen sollen, zum Beispiel nach Discord oder auf dein Handy.`}</p>
       )}
       <div className="pt-8">
         {groups.map((group) => (
           <Section key={group} title={group} className="border-t-0 pt-0">
             <ul className="-mt-2 max-w-4xl border-t border-line">
               {data.rules
-                .filter((rule) => rule.group === group)
+                .filter((rule) => say(rule.group) === group)
                 .map((rule) => (
                   <Rule key={rule.type} rule={rule} channels={data.channels} />
                 ))}
@@ -239,7 +240,7 @@ function Editor({ channel, types, onClose }: { channel: ChannelItem | 'new'; typ
   const [error, setError] = useState<string | null>(null)
   const definition = types.find((entry) => entry.type === type)!
   const save = useSend(() => {
-    const input = { type, name: name.trim() || definition.title, enabled: existing?.enabled ?? true, digest, config }
+    const input = { type, name: name.trim() || say(definition.title), enabled: existing?.enabled ?? true, digest, config }
     return existing ? send('PUT', `channels/${existing.id}`, input) : send('POST', 'channels', input)
   }, ['incidents'])
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
@@ -248,8 +249,8 @@ function Editor({ channel, types, onClose }: { channel: ChannelItem | 'new'; typ
     save.mutate(undefined, {
       onSuccess: () => {
         notify(
-          existing ? 'Kanal gespeichert' : 'Kanal angelegt',
-          existing ? undefined : 'Schick gleich eine Testnachricht, um ihn zu prüfen.',
+          existing ? t`Kanal gespeichert` : t`Kanal angelegt`,
+          existing ? undefined : t`Schick gleich eine Testnachricht, um ihn zu prüfen.`,
         )
         onClose()
       },
@@ -259,24 +260,30 @@ function Editor({ channel, types, onClose }: { channel: ChannelItem | 'new'; typ
   return (
     <form onSubmit={submit} className="grid gap-4">
       {!existing && (
-        <Field label="Art">
+        <Field label={t`Art`}>
           {() => (
             <Select
-              label="Art"
+              label={t`Art`}
               className="h-9"
               value={type}
               onChange={(next) => {
                 setType(next)
                 setConfig({})
               }}
-              options={types.map((entry) => ({ value: entry.type, label: entry.title }))}
+              options={types.map((entry) => ({ value: entry.type, label: say(entry.title) }))}
             />
           )}
         </Field>
       )}
-      <Field label="Name">
+      <Field label={t`Name`}>
         {(id) => (
-          <Input id={id} value={name} placeholder={definition.title} maxLength={60} onChange={(event) => setName(event.target.value)} />
+          <Input
+            id={id}
+            value={name}
+            placeholder={say(definition.title)}
+            maxLength={60}
+            onChange={(event) => setName(event.target.value)}
+          />
         )}
       </Field>
       {definition.fields.map((field) => {
@@ -284,7 +291,7 @@ function Editor({ channel, types, onClose }: { channel: ChannelItem | 'new'; typ
         const kept = typeof stored === 'object' && stored.set
         const shared = {
           value: config[field.key] ?? '',
-          placeholder: kept ? 'Gespeichert, zum Ändern neu eingeben' : field.placeholder,
+          placeholder: kept ? t`Gespeichert, zum Ändern neu eingeben` : field.placeholder,
           required: !field.optional && !kept,
           onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
             const { [field.key]: _, ...rest } = config
@@ -292,17 +299,17 @@ function Editor({ channel, types, onClose }: { channel: ChannelItem | 'new'; typ
           },
         }
         return (
-          <Field key={field.key} label={field.optional ? `${field.label}, freiwillig` : field.label}>
+          <Field key={field.key} label={say(field.optional ? t`${field.label}, freiwillig` : field.label)}>
             {(id) => (field.secret ? <SecretInput id={id} {...shared} /> : <Input id={id} {...shared} />)}
           </Field>
         )
       })}
       <label className="flex items-center justify-between gap-6 border-t border-line pt-4 text-sm">
         <span>
-          <span className="block font-medium">Tagesbericht</span>
-          <span className="text-faint">Einmal am Tag Versand, Bounces und offene Alarme</span>
+          <span className="block font-medium">{t`Tagesbericht`}</span>
+          <span className="text-faint">{t`Einmal am Tag Versand, Bounces und offene Alarme`}</span>
         </span>
-        <Switch label="Tagesbericht" checked={digest} onChange={setDigest} />
+        <Switch label={t`Tagesbericht`} checked={digest} onChange={setDigest} />
       </label>
       {error && (
         <p role="alert" className="text-sm text-fail">
@@ -310,11 +317,9 @@ function Editor({ channel, types, onClose }: { channel: ChannelItem | 'new'; typ
         </p>
       )}
       <div className="mt-2 flex justify-end gap-2">
-        <Button look="quiet" onClick={onClose}>
-          Abbrechen
-        </Button>
+        <Button look="quiet" onClick={onClose}>{t`Abbrechen`}</Button>
         <Button type="submit" look="solid" busy={save.isPending}>
-          {existing ? 'Speichern' : 'Kanal anlegen'}
+          {existing ? t`Speichern` : t`Kanal anlegen`}
         </Button>
       </div>
     </form>
@@ -340,23 +345,13 @@ function Channels({ data }: { data: IncidentOverview }) {
   return (
     <div className="pt-6">
       {admin && data.channels.length > 0 && (
-        <Button className="mb-4" icon={<Plus size={14} />} onClick={() => setEditing('new')}>
-          Kanal anlegen
-        </Button>
+        <Button className="mb-4" icon={<Plus size={14} />} onClick={() => setEditing('new')}>{t`Kanal anlegen`}</Button>
       )}
       {data.channels.length === 0 ? (
         <Empty
-          title="Noch kein Kanal"
-          action={
-            admin && (
-              <Button look="solid" onClick={() => setEditing('new')}>
-                Kanal anlegen
-              </Button>
-            )
-          }
-        >
-          Alarme gehen auf Wunsch an Discord, Telegram, ntfy, Slack, E-Mail oder einen eigenen Webhook.
-        </Empty>
+          title={t`Noch kein Kanal`}
+          action={admin && <Button look="solid" onClick={() => setEditing('new')}>{t`Kanal anlegen`}</Button>}
+        >{t`Alarme gehen auf Wunsch an Discord, Telegram, ntfy, Slack, E-Mail oder einen eigenen Webhook.`}</Empty>
       ) : (
         <ul className="border-t border-line">
           {data.channels.map((channel) => (
@@ -375,13 +370,13 @@ function Channels({ data }: { data: IncidentOverview }) {
                     channel.lastError && (!channel.lastOkAt || channel.lastErrorAt! > channel.lastOkAt) ? 'text-fail' : 'text-faint',
                   )}
                 >
-                  {data.types.find((entry) => entry.type === channel.type)?.title}
-                  {channel.digest && ', mit Tagesbericht'}
+                  {say(data.types.find((entry) => entry.type === channel.type)?.title)}
+                  {channel.digest && t`, mit Tagesbericht`}
                   {channel.lastError && (!channel.lastOkAt || channel.lastErrorAt! > channel.lastOkAt)
-                    ? `, zuletzt fehlgeschlagen: ${channel.lastError}`
+                    ? t`, zuletzt fehlgeschlagen: ${channel.lastError}`
                     : channel.lastOkAt
-                      ? `, zuletzt benutzt ${ago(channel.lastOkAt)}`
-                      : ', noch nicht benutzt'}
+                      ? t`, zuletzt benutzt ${ago(channel.lastOkAt)}`
+                      : t`, noch nicht benutzt`}
                 </div>
               </div>
               {admin && (
@@ -389,20 +384,16 @@ function Channels({ data }: { data: IncidentOverview }) {
                   <Button
                     busy={test.isPending && test.variables === channel.id}
                     onClick={() =>
-                      test.mutate(channel.id, { onSuccess: () => notify('Testnachricht verschickt', channel.name), onError: complain })
+                      test.mutate(channel.id, { onSuccess: () => notify(t`Testnachricht verschickt`, channel.name), onError: complain })
                     }
-                  >
-                    Test schicken
-                  </Button>
-                  <Button look="quiet" onClick={() => setEditing(channel)}>
-                    Bearbeiten
-                  </Button>
+                  >{t`Test schicken`}</Button>
+                  <Button look="quiet" onClick={() => setEditing(channel)}>{t`Bearbeiten`}</Button>
                   <Confirm
-                    trigger={<Button look="quiet">Löschen</Button>}
-                    title={`${channel.name} löschen?`}
-                    text="Alarme gehen dann nicht mehr an diesen Kanal."
-                    action="Kanal löschen"
-                    onConfirm={() => remove.mutateAsync(channel.id).then(() => notify('Kanal gelöscht', channel.name), complain)}
+                    trigger={<Button look="quiet">{t`Löschen`}</Button>}
+                    title={t`${channel.name} löschen?`}
+                    text={t`Alarme gehen dann nicht mehr an diesen Kanal.`}
+                    action={t`Kanal löschen`}
+                    onConfirm={() => remove.mutateAsync(channel.id).then(() => notify(t`Kanal gelöscht`, channel.name), complain)}
                   />
                 </div>
               )}
@@ -410,7 +401,7 @@ function Channels({ data }: { data: IncidentOverview }) {
           ))}
         </ul>
       )}
-      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === 'new' ? 'Kanal anlegen' : 'Kanal bearbeiten'}>
+      <Dialog open={editing !== null} onClose={() => setEditing(null)} title={editing === 'new' ? t`Kanal anlegen` : t`Kanal bearbeiten`}>
         {editing !== null && <Editor channel={editing} types={data.types} onClose={() => setEditing(null)} />}
       </Dialog>
     </div>
@@ -420,20 +411,20 @@ function Channels({ data }: { data: IncidentOverview }) {
 const closedColumns: Column<IncidentItem>[] = [
   {
     key: 'title',
-    title: 'Alarm',
+    title: t`Alarm`,
     render: (row) => (
       <span className="flex items-baseline gap-3">
         <SeverityMark severity={row.severity} />
         <span>
-          {row.title}
-          <span className="block text-xs text-faint">{row.detail}</span>
+          {say(row.title)}
+          <span className="block text-xs text-faint">{say(row.detail)}</span>
         </span>
       </span>
     ),
   },
   {
     key: 'opened',
-    title: 'Begann',
+    title: t`Begann`,
     align: 'right',
     className: 'max-md:hidden',
     cell: 'text-soft',
@@ -442,7 +433,7 @@ const closedColumns: Column<IncidentItem>[] = [
   },
   {
     key: 'resolved',
-    title: 'Behoben',
+    title: t`Behoben`,
     align: 'right',
     className: 'max-sm:pr-0',
     cell: 'text-soft',
@@ -451,7 +442,7 @@ const closedColumns: Column<IncidentItem>[] = [
   },
   {
     key: 'length',
-    title: 'Dauer',
+    title: t`Dauer`,
     align: 'right',
     className: 'max-sm:hidden',
     render: (row) => span(row.resolvedAt! - row.openedAt),
@@ -461,26 +452,26 @@ const closedColumns: Column<IncidentItem>[] = [
 
 const sentColumns: Column<IncidentOverview['sent'][number]>[] = [
   { key: 'ok', title: '', className: 'w-6', render: (row) => <CheckMark state={row.ok ? 'ok' : 'fail'} /> },
-  { key: 'title', title: 'Nachricht', render: (row) => (row.error ? `${row.title}: ${row.error}` : row.title) },
-  { key: 'channel', title: 'Kanal', cell: 'text-soft', render: (row) => row.channel },
-  { key: 'at', title: 'Zeit', align: 'right', cell: 'text-soft', render: (row) => stamp(row.at) },
+  { key: 'title', title: t`Nachricht`, render: (row) => (row.error ? `${say(row.title)}: ${say(row.error)}` : say(row.title)) },
+  { key: 'channel', title: t`Kanal`, cell: 'text-soft', render: (row) => row.channel },
+  { key: 'at', title: t`Zeit`, align: 'right', cell: 'text-soft', render: (row) => stamp(row.at) },
 ]
 
 function Past({ data }: { data: IncidentOverview }) {
   return (
     <div className="pt-6">
-      <Section title="Behobene Alarme" note={plural(data.closed.length, 'Eintrag', 'Einträge')} className="border-t-0 pt-0">
+      <Section title={t`Behobene Alarme`} note={plural(data.closed.length, t`Eintrag`, t`Einträge`)} className="border-t-0 pt-0">
         {data.closed.length === 0 ? (
-          <p className="text-sm text-faint">Noch keine</p>
+          <p className="text-sm text-faint">{t`Noch keine`}</p>
         ) : (
-          <Table label="Behobene Alarme" dense rows={data.closed} columns={closedColumns} id={(row) => String(row.id)} />
+          <Table label={t`Behobene Alarme`} dense rows={data.closed} columns={closedColumns} id={(row) => String(row.id)} />
         )}
       </Section>
-      <Section title="Verschickte Benachrichtigungen">
+      <Section title={t`Verschickte Benachrichtigungen`}>
         {data.sent.length === 0 ? (
-          <p className="text-sm text-faint">Noch keine</p>
+          <p className="text-sm text-faint">{t`Noch keine`}</p>
         ) : (
-          <Table label="Verschickte Benachrichtigungen" dense rows={data.sent} columns={sentColumns} id={(row) => String(row.id)} />
+          <Table label={t`Verschickte Benachrichtigungen`} dense rows={data.sent} columns={sentColumns} id={(row) => String(row.id)} />
         )}
       </Section>
     </div>
@@ -492,15 +483,15 @@ export function Alerts() {
   const view = ['rules', 'channels', 'history'].includes(search.view ?? '') ? search.view! : 'open'
   const incidents = useApi<IncidentOverview>('incidents', {}, { every: 30_000 })
   return (
-    <Page title="Alarme">
+    <Page title={t`Alarme`}>
       <Tabs
         value={view}
         onChange={(value) => setFilters({ view: value === 'open' ? '' : value })}
         tabs={[
-          { value: 'open', label: 'Offen', count: incidents.data?.open.length ?? null },
-          { value: 'rules', label: 'Regeln' },
-          { value: 'channels', label: 'Kanäle', count: incidents.data?.channels.length ?? null },
-          { value: 'history', label: 'Verlauf' },
+          { value: 'open', label: t`Offen|Alarme`, count: incidents.data?.open.length ?? null },
+          { value: 'rules', label: t`Regeln` },
+          { value: 'channels', label: t`Kanäle`, count: incidents.data?.channels.length ?? null },
+          { value: 'history', label: t`Verlauf` },
         ]}
       />
       <Loaded query={incidents}>

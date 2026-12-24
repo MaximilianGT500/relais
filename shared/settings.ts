@@ -1,22 +1,15 @@
+import type { Language } from './speech.ts'
+import type { MailServerKind } from './types.ts'
+
 export interface SecretState {
   set: boolean
 }
 
 export interface PublicSettings {
-  general: { publicUrl: string }
+  general: { publicUrl: string; server: MailServerKind; language: Language }
   mailcow: { url: string; apiKey: SecretState; insecure: boolean; logInterval: number }
+  stalwart: { url: string; user: string; password: SecretState; insecure: boolean; callback: string; key: SecretState }
   rspamd: { url: string; password: SecretState; insecure: boolean }
-  ses: {
-    enabled: boolean
-    region: string
-    accessKeyId: string
-    secretAccessKey: SecretState
-    endpoint: string
-    events: 'none' | 'webhook' | 'queue'
-    topics: string[]
-    queueUrl: string
-    hookPath: string
-  }
   checks: {
     hostname: string
     addresses: string[]

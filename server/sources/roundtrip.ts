@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { createTransport } from 'nodemailer'
+import { Problem } from '../../shared/problem.ts'
+import { m } from '../../shared/speech.ts'
 import type { RoundtripRun } from '../../shared/types.ts'
 import type { Context } from '../context.ts'
+import { duration } from '../lib/format.ts'
 import { describeError } from '../lib/http.ts'
 import type { Settings } from '../settings.ts'
 import { openImap, parseMail } from './imap.ts'
@@ -41,13 +44,13 @@ export async function runRoundtrip(settings: Settings['roundtrip'], signal: Abor
     await transport.sendMail({
       from: settings.from,
       to: settings.to,
-      subject: 'Relais Testnachricht',
-      text: 'Diese Nachricht prüft, ob Versand und Empfang funktionieren. Sie wird automatisch gelöscht.',
+      subject: m`Relais Testnachricht`,
+      text: m`Diese Nachricht prüft, ob Versand und Empfang funktionieren. Sie wird automatisch gelöscht.`,
       headers: { 'X-Relais-Probe': id, 'Auto-Submitted': 'auto-generated' },
     })
     sendMs = Math.round(performance.now() - started)
   } catch (error) {
-    return { ...empty, error: `Versand fehlgeschlagen: ${describeError(error)}` }
+    return { ...empty, error: m`Versand fehlgeschlagen: ${describeError(error)}` }
   } finally {
     transport.close()
   }
@@ -92,9 +95,9 @@ export async function runRoundtrip(settings: Settings['roundtrip'], signal: Abor
     } finally {
       lock.release()
     }
-    return { ...empty, sendMs, error: 'Nach 4 Minuten noch nicht angekommen' }
+    return { ...empty, sendMs, error: m`Nach 4 Minuten noch nicht angekommen` }
   } catch (error) {
-    return { ...empty, sendMs, error: `Empfang fehlgeschlagen: ${describeError(error)}` }
+    return { ...empty, sendMs, error: m`Empfang fehlgeschlagen: ${describeError(error)}` }
   } finally {
     await client.logout().catch(() => client.close())
   }
@@ -103,7 +106,7 @@ export async function runRoundtrip(settings: Settings['roundtrip'], signal: Abor
 export function registerRoundtrip(ctx: Context) {
   ctx.scheduler.add({
     id: 'services.roundtrip',
-    title: 'Testnachricht',
+    title: m`Testnachricht`,
     group: 'services',
     every: () => {
       const { enabled, minutes, smtpHost, imapHost, from, to } = ctx.settings.get('roundtrip')
@@ -113,10 +116,10 @@ export function registerRoundtrip(ctx: Context) {
     run: async (signal) => {
       const run = await runRoundtrip(ctx.settings.get('roundtrip'), signal)
       const history = ctx.snapshots.data<RoundtripRun[]>('roundtrip') ?? []
-      ctx.snapshots.put('roundtrip', [run, ...history].slice(0, 200))
-      if (run.deliverMs !== null) ctx.gauges.record('roundtrip.deliver', run.deliverMs / 1000)
-      if (!run.ok) throw new Error(run.error ?? 'Die Testnachricht kam nicht an')
-      return `Angekommen nach ${(run.deliverMs! / 1000).toFixed(1).replace('.', ',')} s`
+      await ctx.snapshots.put('roundtrip', [run, ...history].slice(0, 200))
+      if (run.deliverMs !== null) await ctx.gauges.record('roundtrip.deliver', run.deliverMs / 1000)
+      if (!run.ok) throw new Problem(run.error ?? m`Die Testnachricht kam nicht an`)
+      return m`Angekommen nach ${duration(run.deliverMs!)}`
     },
   })
 }

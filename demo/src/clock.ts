@@ -1,7 +1,9 @@
 declare const __START__: number
 
+export const START = __START__
+
 const RealDate = Date
-const drift = __START__ - RealDate.now()
+const drift = START - RealDate.now()
 
 class DemoDate extends RealDate {
   constructor(...args: unknown[]) {

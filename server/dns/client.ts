@@ -1,6 +1,8 @@
 import { domainToASCII } from 'node:url'
 import { DNS_PROVIDERS, type DnsProviderId } from '../../shared/dns.ts'
+import { Problem } from '../../shared/problem.ts'
 import { cleanHost, isUnder, type PlannedSet, type ZoneSet } from '../../shared/records.ts'
+import { m, type Text } from '../../shared/speech.ts'
 import { http, parseJson, type HttpOptions, type HttpResult } from '../lib/http.ts'
 
 export interface ZoneRef {
@@ -25,7 +27,7 @@ export interface NativeRecord {
   ttl: number | null
   proxied: boolean | null
   raw: unknown
-  locked?: string | null
+  locked?: Text | null
 }
 
 export interface RecordDraft {
@@ -42,16 +44,16 @@ export type Operation =
   | { kind: 'create'; draft: RecordDraft }
 
 const MANAGED: Record<string, string> = {
-  SOA: 'Der SOA-Eintrag wird vom Anbieter verwaltet',
-  DNSKEY: 'DNSSEC-Einträge werden vom Anbieter verwaltet',
-  CDS: 'DNSSEC-Einträge werden vom Anbieter verwaltet',
-  CDNSKEY: 'DNSSEC-Einträge werden vom Anbieter verwaltet',
+  SOA: m`Der SOA-Eintrag wird vom Anbieter verwaltet`,
+  DNSKEY: m`DNSSEC-Einträge werden vom Anbieter verwaltet`,
+  CDS: m`DNSSEC-Einträge werden vom Anbieter verwaltet`,
+  CDNSKEY: m`DNSSEC-Einträge werden vom Anbieter verwaltet`,
 }
 
-export function lockOf(type: string, name: string, zone: string, editable: string[]): string | null {
+export function lockOf(type: string, name: string, zone: string, editable: string[]): Text | null {
   if (MANAGED[type]) return MANAGED[type]
-  if (type === 'NS' && name === zone) return 'Die Nameserver der Hauptdomain änderst du beim Registrar'
-  if (!editable.includes(type)) return `Einträge vom Typ ${type} änderst du direkt beim Anbieter`
+  if (type === 'NS' && name === zone) return m`Die Nameserver der Hauptdomain änderst du beim Registrar`
+  if (!editable.includes(type)) return m`Einträge vom Typ ${type} änderst du direkt beim Anbieter`
   return null
 }
 
@@ -118,11 +120,11 @@ export function operationsFor(records: NativeRecord[], changes: PlannedSet[]): O
   return [...removes, ...updates, ...creates]
 }
 
-export class DnsApiError extends Error {
+export class DnsApiError extends Problem {
   readonly status: number
 
-  constructor(message: string, status = 0) {
-    super(message)
+  constructor(text: Text, status = 0) {
+    super(text)
     this.status = status
   }
 }
@@ -180,15 +182,17 @@ export abstract class DnsHttp {
 
   protected fail(status: number, body: unknown, text = ''): DnsApiError {
     const said = this.explain(status, body, text)
-    if (status === 401) return new DnsApiError(`${this.title} akzeptiert die Zugangsdaten nicht`, status)
+    if (status === 401) return new DnsApiError(m`${this.title} akzeptiert die Zugangsdaten nicht`, status)
     if (status === 403)
       return new DnsApiError(
-        `${this.title} verweigert den Zugriff. Dem Zugang fehlt vermutlich ein Recht${said ? `: ${said}` : '.'}`,
+        said
+          ? m`${this.title} verweigert den Zugriff. Dem Zugang fehlt vermutlich ein Recht: ${said}`
+          : m`${this.title} verweigert den Zugriff. Dem Zugang fehlt vermutlich ein Recht.`,
         status,
       )
     if (status === 429)
-      return new DnsApiError(`${this.title} bremst gerade die Abfragen. Versuche es in ein paar Minuten noch einmal.`, status)
-    if (status >= 500) return new DnsApiError(`${this.title} hat gerade eine Störung (HTTP ${status})`, status)
-    return new DnsApiError(said ? `${this.title} meldet: ${said}` : `${this.title} antwortet mit HTTP ${status}`, status)
+      return new DnsApiError(m`${this.title} bremst gerade die Abfragen. Versuche es in ein paar Minuten noch einmal.`, status)
+    if (status >= 500) return new DnsApiError(m`${this.title} hat gerade eine Störung (HTTP ${status})`, status)
+    return new DnsApiError(said ? m`${this.title} meldet: ${said}` : m`${this.title} antwortet mit HTTP ${status}`, status)
   }
 }

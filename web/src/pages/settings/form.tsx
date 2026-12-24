@@ -1,6 +1,8 @@
 import { useState, type ReactNode, type SubmitEvent } from 'react'
 import type { PublicSettings, SettingsGroup } from '@shared/settings.ts'
+import type { Text } from '@shared/speech.ts'
 import { send, useSend } from '../../lib/api.ts'
+import { say, t } from '../../lib/i18n.ts'
 import { Button, CopyButton, Field, Input, SecretInput, Select, Switch, type Option } from '../../ui/controls.tsx'
 import { cx } from '../../ui/cx.ts'
 import { CheckMark } from '../../ui/marks.tsx'
@@ -10,7 +12,7 @@ const TOUCHES = [
   'settings',
   'badges',
   'overview',
-  'ses',
+  'sending',
   'domains',
   'services',
   'blocklists',
@@ -63,20 +65,20 @@ export function useDraft<G extends SettingsGroup>(group: G, settings: PublicSett
         await saving.mutateAsync(patch)
         setChanges({})
       } catch (problem) {
-        setError(problem instanceof Error ? problem.message : 'Das hat nicht geklappt')
+        setError(problem instanceof Error ? problem.message : t`Das hat nicht geklappt`)
         throw problem
       }
     },
   }
 }
 
-export function Form<G extends SettingsGroup>({
+export function Form({
   draft,
   test,
   children,
   idle,
 }: {
-  draft: Draft<G>
+  draft: Pick<Draft<SettingsGroup>, 'dirty' | 'busy' | 'error' | 'save'>
   test?: string
   children: ReactNode
   idle?: boolean
@@ -88,10 +90,10 @@ export function Form<G extends SettingsGroup>({
     setResult(null)
     try {
       if (draft.dirty) await draft.save()
-      const { message } = await send<{ message: string }>('POST', `test/${test}`)
-      setResult({ ok: true, text: message })
+      const { message } = await send<{ message: Text }>('POST', `test/${test}`)
+      setResult({ ok: true, text: say(message) })
     } catch (problem) {
-      setResult({ ok: false, text: problem instanceof Error ? problem.message : 'Keine Verbindung' })
+      setResult({ ok: false, text: problem instanceof Error ? problem.message : t`Keine Verbindung` })
     } finally {
       setTesting(false)
     }
@@ -100,7 +102,7 @@ export function Form<G extends SettingsGroup>({
     event.preventDefault()
     setResult(null)
     await draft.save().then(
-      () => notify('Gespeichert'),
+      () => notify(t`Gespeichert`),
       () => null,
     )
   }
@@ -113,12 +115,10 @@ export function Form<G extends SettingsGroup>({
         </p>
       )}
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-3">
-        <Button type="submit" look="solid" disabled={!draft.dirty} busy={draft.busy && !testing}>
-          Speichern
-        </Button>
+        <Button type="submit" look="solid" disabled={!draft.dirty} busy={draft.busy && !testing}>{t`Speichern`}</Button>
         {test && (
           <Button busy={testing} disabled={idle} onClick={() => void run()}>
-            {draft.dirty ? 'Speichern und testen' : 'Verbindung testen'}
+            {draft.dirty ? t`Speichern und testen` : t`Verbindung testen`}
           </Button>
         )}
         {result && (
@@ -341,7 +341,12 @@ export function Panel({ title, text, children, aside }: { title: string; text?: 
     <section>
       <h2 className="text-lg font-medium">{title}</h2>
       {text && <div className="mt-1 max-w-prose text-soft">{text}</div>}
-      <div className={cx('mt-7', aside ? 'grid gap-x-14 gap-y-10 xl:grid-cols-[minmax(0,480px)_minmax(0,460px)]' : 'max-w-[480px]')}>
+      <div
+        className={cx(
+          'mt-7',
+          aside ? 'grid grid-cols-1 gap-x-14 gap-y-10 xl:grid-cols-[minmax(0,480px)_minmax(0,460px)]' : 'max-w-[480px]',
+        )}
+      >
         <div className="max-w-[520px] min-w-0">{children}</div>
         {aside && <aside className="max-w-[520px] min-w-0">{aside}</aside>}
       </div>

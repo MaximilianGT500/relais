@@ -5,6 +5,7 @@ import type { BlocklistOverview } from '@shared/views.ts'
 import { useAdmin } from '../app/session.tsx'
 import { send, useApi, useSend } from '../lib/api.ts'
 import { agoLong, moment, plural, span } from '../lib/format.ts'
+import { rich, say, t } from '../lib/i18n.ts'
 import { Button, Tip } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 import { Empty, Loaded, Page, Section } from '../ui/layout.tsx'
@@ -13,37 +14,37 @@ import { complain, notify } from '../ui/overlay.tsx'
 import { Table, type Column } from '../ui/table.tsx'
 
 const CELL: Record<ListingResult['state'], { mark: 'ok' | 'fail' | 'info' | 'unknown'; text: string }> = {
-  clean: { mark: 'ok', text: 'Nicht gelistet' },
-  listed: { mark: 'fail', text: 'Gelistet' },
-  refused: { mark: 'unknown', text: 'Die Liste beantwortet Anfragen von diesem DNS-Server nicht' },
-  error: { mark: 'unknown', text: 'Keine Antwort' },
+  clean: { mark: 'ok', text: t`Nicht gelistet` },
+  listed: { mark: 'fail', text: t`Gelistet` },
+  refused: { mark: 'unknown', text: t`Die Liste beantwortet Anfragen von diesem DNS-Server nicht` },
+  error: { mark: 'unknown', text: t`Keine Antwort` },
 }
 
 const historyColumns = (titles: Map<string, string>): Column<ListingHistory>[] => [
   {
     key: 'state',
-    title: 'Stand',
+    title: t`Stand`,
     className: 'w-[132px]',
     render: (row) => (
       <span className={cx('flex items-center gap-2.5', row.clearedAt !== null && 'text-soft')}>
         {row.clearedAt === null ? <CheckMark state="fail" /> : <CheckMark state="ok" />}
-        {row.clearedAt === null ? 'Gelistet' : 'Ausgetragen'}
+        {row.clearedAt === null ? t`Gelistet` : t`Ausgetragen`}
       </span>
     ),
   },
-  { key: 'target', title: 'Adresse', render: (row) => row.target },
-  { key: 'list', title: 'Liste', render: (row) => titles.get(row.list) ?? row.list },
-  { key: 'reason', title: 'Begründung', className: 'max-lg:hidden', cell: 'text-soft', render: (row) => row.reason ?? row.code },
-  { key: 'first', title: 'Entdeckt', align: 'right', className: 'max-md:hidden', cell: 'text-soft', render: (row) => moment(row.firstAt) },
-  { key: 'length', title: 'Dauer', align: 'right', cell: 'text-soft', render: (row) => span((row.clearedAt ?? Date.now()) - row.firstAt) },
+  { key: 'target', title: t`Adresse`, render: (row) => row.target },
+  { key: 'list', title: t`Liste`, render: (row) => titles.get(row.list) ?? row.list },
+  { key: 'reason', title: t`Begründung`, className: 'max-lg:hidden', cell: 'text-soft', render: (row) => say(row.reason ?? row.code) },
+  { key: 'first', title: t`Entdeckt`, align: 'right', className: 'max-md:hidden', cell: 'text-soft', render: (row) => moment(row.firstAt) },
+  { key: 'length', title: t`Dauer`, align: 'right', cell: 'text-soft', render: (row) => span((row.clearedAt ?? Date.now()) - row.firstAt) },
 ]
 
 function Content({ data }: { data: BlocklistOverview }) {
   if (!data.report)
     return (
-      <Empty title="Noch keine Prüfung">
-        Trage Hostname und IP-Adressen in den Einstellungen unter „DNS und Blocklisten“ ein oder verbinde Mailcow.
-      </Empty>
+      <Empty
+        title={t`Noch keine Prüfung`}
+      >{t`Trage Hostname und IP-Adressen in den Einstellungen unter „DNS und Blocklisten“ ein oder verbinde deinen Mailserver.`}</Empty>
     )
   const { targets, at } = data.report
   const lists = new Map<string, string>()
@@ -59,12 +60,12 @@ function Content({ data }: { data: BlocklistOverview }) {
   )
   const headline =
     hits.length === 1
-      ? 'Ein Eintrag gefunden.'
+      ? t`Ein Eintrag gefunden.`
       : hits.length > 1
-        ? `${hits.length} Einträge gefunden.`
+        ? t`${hits.length} Einträge gefunden.`
         : silent.length === lists.size
-          ? 'Keine Liste hat geantwortet.'
-          : 'Auf keiner Liste.'
+          ? t`Keine Liste hat geantwortet.`
+          : t`Auf keiner Liste.`
   const addresses = targets.filter((target) => target.kind === 'ip')
   const names = targets.filter((target) => target.kind === 'domain')
 
@@ -76,9 +77,7 @@ function Content({ data }: { data: BlocklistOverview }) {
           <table className="text-sm" aria-label={title}>
             <thead>
               <tr>
-                <th scope="col" className="border-b border-line pr-8 pb-2 text-left font-normal text-faint">
-                  Liste
-                </th>
+                <th scope="col" className="border-b border-line pr-8 pb-2 text-left font-normal text-faint">{t`Liste`}</th>
                 {rows.map((target) => (
                   <th
                     key={target.target}
@@ -102,7 +101,7 @@ function Content({ data }: { data: BlocklistOverview }) {
                     return (
                       <td key={target.target} className="border-b border-line px-5 text-center">
                         {cell && result ? (
-                          <Tip text={`${cell.text}${result.reason ? `: ${result.reason}` : ''}`}>
+                          <Tip text={`${cell.text}${result.reason ? `: ${say(result.reason)}` : ''}`}>
                             <span className="inline-flex p-1.5">
                               <CheckMark state={cell.mark} />
                             </span>
@@ -127,8 +126,8 @@ function Content({ data }: { data: BlocklistOverview }) {
       <div className="max-w-4xl pb-10">
         <p className="text-lead font-medium tracking-[-0.03em]">{headline}</p>
         <p className="mt-3 text-soft">
-          {plural(targets.length, 'Adresse', 'Adressen')} gegen {plural(lists.size, 'Liste', 'Listen')} geprüft, zuletzt {agoLong(at)}.
-          {silent.length > 0 && silent.length < lists.size && ` Ohne Antwort: ${silent.map((list) => lists.get(list)).join(', ')}.`}
+          {t`Relais prüft ${plural(targets.length, t`Adresse`, t`Adressen`)} gegen ${plural(lists.size, t`Liste`, t`Listen`)}, zuletzt ${agoLong(at)}.`}
+          {silent.length > 0 && silent.length < lists.size && t` Ohne Antwort: ${silent.map((list) => lists.get(list)).join(', ')}.`}
         </p>
         {hits.length > 0 && (
           <ul className="mt-6">
@@ -139,7 +138,7 @@ function Content({ data }: { data: BlocklistOverview }) {
                   {hit.title}
                 </span>
                 <span className="num text-soft">{hit.target}</span>
-                {hit.reason && <span className="text-sm text-faint">{hit.reason}</span>}
+                {hit.reason && <span className="text-sm text-faint">{say(hit.reason)}</span>}
                 {hit.url && (
                   <a
                     href={hit.url}
@@ -147,7 +146,7 @@ function Content({ data }: { data: BlocklistOverview }) {
                     rel="noreferrer"
                     className="ml-auto inline-flex items-center gap-1.5 text-sm underline underline-offset-4 hover:text-white"
                   >
-                    Eintrag prüfen und austragen
+                    {t`Eintrag prüfen und austragen`}
                     <ExternalLink size={13} />
                   </a>
                 )}
@@ -157,23 +156,27 @@ function Content({ data }: { data: BlocklistOverview }) {
         )}
         {refused && !data.key && (
           <p className="mt-6 max-w-prose text-sm text-soft">
-            Spamhaus beantwortet Anfragen über öffentliche DNS-Server nicht. Mit einem kostenlosen DQS-Schlüssel klappt es. Du trägst ihn in
-            den{' '}
-            <Link to="/einstellungen" search={{ section: 'checks' } as never} className="underline underline-offset-4 hover:text-ink">
-              Einstellungen
-            </Link>{' '}
-            ein.
+            {rich(
+              t`Spamhaus beantwortet Anfragen über öffentliche DNS-Server nicht. Mit einem kostenlosen DQS-Schlüssel klappt es. Du trägst ihn in den <0>Einstellungen</0> ein.`,
+              [
+                <Link
+                  to="/einstellungen"
+                  search={{ section: 'checks' } as never}
+                  className="underline underline-offset-4 hover:text-ink"
+                />,
+              ],
+            )}
           </p>
         )}
       </div>
-      <div className="grid gap-x-12 xl:grid-cols-2">
-        {addresses.length > 0 && <Grid title="IP-Adressen" rows={addresses} />}
-        {names.length > 0 && <Grid title="Domains" rows={names} />}
+      <div className="grid grid-cols-1 gap-x-12 min-[90rem]:grid-cols-2">
+        {addresses.length > 0 && <Grid title={t`IP-Adressen`} rows={addresses} />}
+        {names.length > 0 && <Grid title={t`Domains`} rows={names} />}
       </div>
       {data.history.length > 0 && (
-        <Section title="Verlauf">
+        <Section title={t`Verlauf`}>
           <Table
-            label="Verlauf der Einträge"
+            label={t`Verlauf der Einträge`}
             dense
             rows={data.history}
             columns={historyColumns(lists)}
@@ -191,16 +194,14 @@ export function Blocklists() {
   const check = useSend(() => send('POST', 'blocklists/check'), ['blocklists', 'badges'])
   return (
     <Page
-      title="Blocklisten"
+      title={t`Blocklisten`}
       actions={
         admin && (
           <Button
             icon={<RefreshCw size={13} />}
             busy={check.isPending}
-            onClick={() => check.mutate(undefined, { onSuccess: () => notify('Alle Listen geprüft'), onError: complain })}
-          >
-            Neu prüfen
-          </Button>
+            onClick={() => check.mutate(undefined, { onSuccess: () => notify(t`Alle Listen geprüft`), onError: complain })}
+          >{t`Neu prüfen`}</Button>
         )
       }
     >

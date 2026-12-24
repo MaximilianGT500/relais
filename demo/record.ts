@@ -10,7 +10,7 @@ type Query = Record<string, string | number | undefined>
 const project = resolve(import.meta.dirname, '..')
 const target = join(import.meta.dirname, 'public/data')
 const RANGES = ['1h', '6h', '24h', '7d', '30d', '90d', '1y']
-const RANGED = ['overview', 'providers', 'bounces/summary', 'rspamd', 'ses', 'logins', 'reports']
+const RANGED = ['overview', 'providers', 'recipients', 'bounces/summary', 'rspamd', 'sending', 'logins', 'reports']
 const SCAN_KEYS = [
   'id',
   'message',
@@ -148,7 +148,8 @@ async function record() {
     'routes',
   ])
     replies[path] = await get(path)
-  for (const path of RANGED) for (const range of RANGES) replies[`${path}?range=${range}`] = await get(path, { range })
+  const ranged = [...RANGED, ...(await get('sending', { range: '24h' })).items.map(({ item }: Json) => `sending/${item.id}`)]
+  for (const path of ranged) for (const range of RANGES) replies[`${path}?range=${range}`] = await get(path, { range })
   for (const { domain } of replies['reports?range=1y'].summary)
     for (const range of RANGES) replies[`reports?domain=${domain}&range=${range}`] = await get('reports', { range, domain })
 
@@ -187,16 +188,15 @@ async function record() {
   const start = at - 4 * MINUTE
 
   const { settings } = replies.settings
+  Object.assign(settings.general, { publicUrl: 'https://relais.emi.example' })
   Object.assign(settings.mailcow, { url: 'https://mail.emi.example', logInterval: 10 })
   Object.assign(settings.rspamd, { url: '' })
-  Object.assign(settings.ses, { endpoint: '', hookPath: '/hooks/ses/beispiel' })
-  for (const range of RANGES) replies[`ses?range=${range}`].intake.hook = 'https://relais.emi.example/hooks/ses/beispiel'
   for (const list of [replies.incidents.open, ...RANGES.map((range) => replies[`overview?range=${range}`].incidents)])
     for (const incident of list) if (incident.resolvedAt === null) incident.openedAt = start - (OPEN_FOR[incident.rule] ?? 95) * MINUTE
 
   const live = deliveries
     .toSorted(newest)
-    .find((item) => item.status === 'bounced' && item.direction === 'out' && item.ackAt === null && !item.viaSes)
+    .find((item) => item.status === 'bounced' && item.direction === 'out' && item.ackAt === null && !item.via)
   const delta = start + 25_000 - live.at
   const family = new Set<number>([live.message, ...childrenOf(details.find((detail) => detail.id === live.message))])
   const later = (items: Json[], message: (item: Json) => number) =>
@@ -217,7 +217,7 @@ async function record() {
   ])
 
   const shared: Record<string, Json> = {}
-  for (const path of RANGED) {
+  for (const path of ranged) {
     const keys = RANGES.map((range) => `${path}?range=${range}`)
     const [first] = keys.map((key) => replies[key])
     const same = Object.keys(first).filter((name) =>

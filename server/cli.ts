@@ -1,16 +1,29 @@
 import { spawn } from 'node:child_process'
 import { randomInt } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { copyFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { backup, DatabaseSync } from 'node:sqlite'
-import { MIGRATIONS } from './db/schema.ts'
+import { Problem, textOf } from '../shared/problem.ts'
+import { m, type Text } from '../shared/speech.ts'
+import { setupCodePath } from './config.ts'
+import type { Db, OpenOptions } from './db/index.ts'
+import { openDb } from './db/open.ts'
+import { exportDb, importDb, readManifest, type Manifest } from './db/portable.ts'
+import { SCHEMA_VERSION } from './db/schema.ts'
 import { hashPassword } from './lib/crypto.ts'
+import { joined } from './lib/format.ts'
+import { setLevel } from './lib/log.ts'
+import { tell } from './lib/speech.ts'
 
 process.umask(0o077)
+setLevel('error')
 
 const dataDir = resolve(process.env.DATA_DIR || './data')
 const databasePath = join(dataDir, 'relais.db')
+const databaseUrl = process.env.DATABASE_URL?.trim() || null
 const secretPath = join(dataDir, 'secret.key')
+const version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version
 const LETTERS = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789'
 
 interface UserRow {
@@ -21,130 +34,222 @@ interface UserRow {
   last_login_at: number | null
 }
 
-class Problem extends Error {}
+const out = (text: Text) => process.stdout.write(`${tell(text)}\n`)
+const note = (text: Text) => process.stderr.write(`${tell(text)}\n`)
+const reasonOf = (error: unknown): Text => (error instanceof Error ? textOf(error) : String(error))
 
-const out = (text = '') => process.stdout.write(`${text}\n`)
-const note = (text: string) => process.stderr.write(`${text}\n`)
-
-function open(): DatabaseSync {
-  if (!existsSync(databasePath)) throw new Problem(`In ${dataDir} liegt noch keine Datenbank. Starte Relais zuerst.`)
-  const db = new DatabaseSync(databasePath)
-  db.exec('PRAGMA busy_timeout = 5000')
-  return db
+async function withDb<T>(work: (db: Db) => Promise<T>, options: OpenOptions = { exclusive: false }): Promise<T> {
+  if (!databaseUrl && !existsSync(databasePath)) throw new Problem(m`In ${dataDir} liegt noch keine Datenbank. Starte Relais zuerst.`)
+  let db: Db
+  try {
+    db = await openDb({ databaseUrl, databasePath }, options)
+  } catch (error) {
+    throw new Problem(reasonOf(error))
+  }
+  try {
+    return await work(db)
+  } finally {
+    await db.close()
+  }
 }
 
-function tar(args: string[]): Promise<void> {
+function tar(args: string[], output: NodeJS.WritableStream | null = null): Promise<void> {
   return new Promise((done, failed) => {
-    const child = spawn('tar', args, { stdio: 'inherit' })
-    child.on('error', () => failed(new Problem('Das Programm „tar“ fehlt auf diesem System.')))
-    child.on('close', (code) => (code === 0 ? done() : failed(new Problem('Das Archiv ließ sich nicht lesen oder schreiben.'))))
+    const child = spawn('tar', args, { stdio: ['inherit', output ? 'pipe' : 'inherit', 'inherit'] })
+    const written = output && child.stdout ? pipeline(child.stdout, output) : Promise.resolve()
+    child.on('error', () => failed(new Problem(m`Das Programm „tar“ fehlt auf diesem System.`)))
+    child.on('close', (code) => {
+      if (code === 0) written.then(done, failed)
+      else failed(new Problem(m`Das Archiv ließ sich nicht lesen oder schreiben.`))
+    })
   })
 }
 
-async function inWorkDir(work: (dir: string) => Promise<void>) {
+async function inWorkDir<T>(work: (dir: string) => Promise<T>): Promise<T> {
   mkdirSync(dataDir, { recursive: true })
   const dir = mkdtempSync(join(dataDir, '.sicherung-'))
   try {
-    await work(dir)
+    return await work(dir)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 }
 
-function listUsers() {
-  const db = open()
-  const rows = db.prepare('SELECT id, name, role, totp, last_login_at FROM users ORDER BY id').all() as unknown as UserRow[]
-  db.close()
+async function listUsers() {
+  const rows = await withDb((db) => db.all<UserRow>('SELECT id, name, role, totp, last_login_at FROM users ORDER BY id'))
   if (rows.length === 0)
-    return out('Es gibt noch keinen Zugang. Öffne Relais im Browser und gib den Einrichtungscode aus dem Protokoll ein.')
+    return out(m`Es gibt noch keinen Zugang. Öffne Relais im Browser und gib den Einrichtungscode aus dem Protokoll ein.`)
   const width = Math.max(...rows.map((row) => row.name.length))
   for (const row of rows) {
-    const seen = row.last_login_at
-      ? new Date(row.last_login_at).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })
-      : 'nie'
-    out([row.name.padEnd(width), row.role === 'admin' ? 'Admin' : 'Lesen', row.totp ? '2FA an ' : '2FA aus', `zuletzt ${seen}`].join('  '))
+    const cells: Text[] = [
+      row.name.padEnd(width),
+      row.role === 'admin' ? m`Admin` : m`Lesen`,
+      row.totp ? m`mit Zwei-Faktor-Schutz` : m`ohne Zwei-Faktor-Schutz`,
+      row.last_login_at ? m`zuletzt ${{ at: row.last_login_at, form: 'moment' }}` : m`noch nie angemeldet`,
+    ]
+    out(joined(cells, '  '))
   }
+}
+
+async function showCode() {
+  const taken = (await withDb((db) => db.value<number>('SELECT count(*) FROM users'))) ?? 0
+  if (taken > 0) throw new Problem(m`Relais ist schon eingerichtet. Ein vergessenes Passwort setzt du zurück mit: relais password <name>`)
+  const path = setupCodePath(dataDir)
+  if (!existsSync(path)) throw new Problem(m`Es gibt noch keinen Einrichtungscode. Starte Relais zuerst.`)
+  process.stdout.write(readFileSync(path, 'utf8'))
 }
 
 async function resetPassword(name: string | undefined) {
-  if (!name) throw new Problem('Nenne den Zugang, zum Beispiel: relais password emi')
-  const db = open()
-  const row = db.prepare('SELECT id, name FROM users WHERE name = ?').get(name) as unknown as Pick<UserRow, 'id' | 'name'> | undefined
-  if (!row) {
-    db.close()
-    throw new Problem(`Den Zugang „${name}“ gibt es nicht. Alle Zugänge zeigt: relais users`)
-  }
+  if (!name) throw new Problem(m`Nenne den Zugang, zum Beispiel: relais password emi`)
   const next = Array.from({ length: 4 }, () => Array.from({ length: 5 }, () => LETTERS[randomInt(LETTERS.length)]).join('')).join('-')
-  db.prepare('UPDATE users SET password = ?, totp = NULL, totp_step = 0 WHERE id = ?').run(await hashPassword(next), row.id)
-  db.prepare('DELETE FROM sessions WHERE user = ?').run(row.id)
-  db.prepare('INSERT INTO audit (at, actor, action, detail, ip) VALUES (?, ?, ?, ?, NULL)').run(
-    Date.now(),
-    'Kommandozeile',
-    'Passwort zurückgesetzt',
-    row.name,
-  )
-  db.close()
-  out(`Neues Passwort für ${row.name}: ${next}`)
-  out('Alle Sitzungen dieses Zugangs sind beendet, der Zwei-Faktor-Schutz ist aus. Setz unter „Mein Konto“ gleich ein eigenes Passwort.')
+  const found = await withDb(async (db) => {
+    const row = await db.get<Pick<UserRow, 'id' | 'name'>>('SELECT id, name FROM users WHERE lower(name) = lower(?)', [name])
+    if (!row) throw new Problem(m`Den Zugang „${name}“ gibt es nicht. Alle Zugänge zeigt: relais users`)
+    await db.run('UPDATE users SET password = ?, totp = NULL, totp_step = 0 WHERE id = ?', [await hashPassword(next), row.id])
+    await db.run('DELETE FROM sessions WHERE account = ?', [row.id])
+    await db.insert('audit', { at: Date.now(), actor: 'relais password', action: m`Passwort zurückgesetzt`, detail: row.name, ip: null })
+    return row.name
+  })
+  out(m`Neues Passwort für ${found}: ${next}`)
+  out(m`Alle Sitzungen dieses Zugangs sind beendet, der Zwei-Faktor-Schutz ist aus. Setz unter „Mein Konto“ gleich ein eigenes Passwort.`)
+}
+
+async function dump(dir: string) {
+  if (databaseUrl) return withDb((db) => exportDb(db, dir, version))
+  if (!existsSync(databasePath)) throw new Problem(m`In ${dataDir} liegt noch keine Datenbank. Starte Relais zuerst.`)
+  const copy = join(dir, 'kopie.db')
+  const source = new DatabaseSync(databasePath)
+  source.exec('PRAGMA busy_timeout = 5000')
+  await backup(source, copy)
+  source.close()
+  return exportCopy(copy, dir)
+}
+
+async function exportCopy(path: string, dir: string): Promise<Manifest> {
+  const db = await openDb({ databaseUrl: null, databasePath: path })
+  try {
+    return await exportDb(db, dir, version)
+  } finally {
+    await db.close()
+  }
+}
+
+async function pack(dir: string, target: NodeJS.WritableStream) {
+  const files = ['sicherung.json', 'tabellen']
+  if (existsSync(secretPath)) {
+    copyFileSync(secretPath, join(dir, 'secret.key'))
+    files.push('secret.key')
+  }
+  await tar(['-czf', '-', '-C', dir, ...files], target)
 }
 
 async function save() {
-  if (process.stdout.isTTY) throw new Problem('Leite die Ausgabe in eine Datei um, zum Beispiel: relais backup > relais.tar.gz')
+  if (process.stdout.isTTY) throw new Problem(m`Leite die Ausgabe in eine Datei um, zum Beispiel: relais backup > relais.tar.gz`)
   await inWorkDir(async (dir) => {
-    const db = open()
-    await backup(db, join(dir, 'relais.db'))
-    db.close()
-    const files = ['relais.db']
-    if (existsSync(secretPath)) {
-      copyFileSync(secretPath, join(dir, 'secret.key'))
-      files.push('secret.key')
-    }
-    await tar(['-czf', '-', '-C', dir, ...files])
+    await dump(dir)
+    await pack(dir, process.stdout)
   })
   if (process.env.APP_SECRET)
-    note('APP_SECRET steht in deiner .env und nicht in der Sicherung. Heb ihn mit auf, sonst sind die gespeicherten Zugangsdaten verloren.')
+    note(
+      m`APP_SECRET steht in deiner .env und nicht in der Sicherung. Heb ihn mit auf, sonst sind die gespeicherten Zugangsdaten verloren.`,
+    )
 }
 
 function inspect(path: string) {
-  let version: number
+  let found: number
   try {
     const db = new DatabaseSync(path, { readOnly: true })
     const sound = (db.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check === 'ok'
-    version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
+    found = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
     db.close()
-    if (!sound || version === 0) throw new Error('beschädigt')
+    if (!sound || found === 0) throw new Problem(m`beschädigt`)
   } catch {
-    throw new Problem('Die Datenbank in der Sicherung ist beschädigt. Es wurde nichts verändert.')
+    throw new Problem(m`Die Datenbank in der Sicherung ist beschädigt. Es wurde nichts verändert.`)
   }
-  if (version > MIGRATIONS.length)
-    throw new Problem('Die Sicherung stammt von einer neueren Version. Aktualisiere Relais zuerst. Es wurde nichts verändert.')
+  checkVersion(found)
+}
+
+function checkVersion(schema: number) {
+  if (schema > SCHEMA_VERSION)
+    throw new Problem(m`Die Sicherung stammt von einer neueren Version. Aktualisiere Relais zuerst. Es wurde nichts verändert.`)
+}
+
+async function unpack(dir: string): Promise<Manifest> {
+  await tar(['-xzf', '-', '--no-same-owner', '-C', dir])
+  const old = join(dir, 'relais.db')
+  if (existsSync(old)) {
+    inspect(old)
+    return exportCopy(old, dir)
+  }
+  const manifest = readManifest(dir)
+  if (!manifest) throw new Problem(m`In dem Archiv steckt keine Sicherung von Relais. Es wurde nichts verändert.`)
+  checkVersion(manifest.schema)
+  return manifest
+}
+
+async function fill(db: Db, dir: string, manifest: Manifest) {
+  try {
+    return await importDb(db, dir, manifest)
+  } catch (error) {
+    throw new Problem(m`${reasonOf(error)}. Es wurde nichts verändert.`)
+  }
+}
+
+async function restoreFile(dir: string, manifest: Manifest) {
+  const fresh = join(dir, 'neu.db')
+  const db = await openDb({ databaseUrl: null, databasePath: fresh })
+  try {
+    await fill(db, dir, manifest)
+  } finally {
+    await db.close()
+  }
+  for (const suffix of ['', '-wal', '-shm']) {
+    rmSync(`${databasePath}.vorher${suffix}`, { force: true })
+    if (existsSync(`${databasePath}${suffix}`)) renameSync(`${databasePath}${suffix}`, `${databasePath}.vorher${suffix}`)
+  }
+  renameSync(fresh, databasePath)
+}
+
+async function restoreServer(dir: string, manifest: Manifest) {
+  await withDb(
+    async (db) => {
+      if (((await db.value<number>('SELECT count(*) FROM users')) ?? 0) > 0) {
+        const before = join(dir, 'vorher')
+        await exportDb(db, before, version)
+        await pack(before, createWriteStream(join(dataDir, 'relais.vorher.tar.gz'), { mode: 0o600 }))
+      }
+      await fill(db, dir, manifest)
+    },
+    { patience: 0 },
+  )
 }
 
 async function restore(force: boolean) {
-  if (process.stdin.isTTY) throw new Problem('Gib die Sicherung als Eingabe mit, zum Beispiel: relais restore < relais.tar.gz')
-  if (existsSync(`${databasePath}-shm`) && !force)
-    throw new Problem('Relais läuft noch. Halte es zuerst an. Ist es abgestürzt, hilft: relais restore --force < relais.tar.gz')
+  if (process.stdin.isTTY) throw new Problem(m`Gib die Sicherung als Eingabe mit, zum Beispiel: relais restore < relais.tar.gz`)
+  if (!databaseUrl && existsSync(`${databasePath}-shm`) && !force)
+    throw new Problem(m`Relais läuft noch. Halte es zuerst an. Ist es abgestürzt, hilft: relais restore --force < relais.tar.gz`)
   await inWorkDir(async (dir) => {
-    await tar(['-xzf', '-', '--no-same-owner', '-C', dir])
-    const found = join(dir, 'relais.db')
-    if (!existsSync(found)) throw new Problem('In dem Archiv steckt keine Sicherung von Relais. Es wurde nichts verändert.')
-    inspect(found)
-    for (const suffix of ['', '-wal', '-shm']) {
-      rmSync(`${databasePath}.vorher${suffix}`, { force: true })
-      if (existsSync(`${databasePath}${suffix}`)) renameSync(`${databasePath}${suffix}`, `${databasePath}.vorher${suffix}`)
-    }
-    if (existsSync(secretPath)) renameSync(secretPath, `${secretPath}.vorher`)
-    renameSync(found, databasePath)
+    const manifest = await unpack(dir)
+    if (databaseUrl) await restoreServer(dir, manifest)
+    else await restoreFile(dir, manifest)
     const key = join(dir, 'secret.key')
-    if (existsSync(key)) renameSync(key, secretPath)
-    else if (existsSync(`${secretPath}.vorher`)) copyFileSync(`${secretPath}.vorher`, secretPath)
+    if (existsSync(key)) {
+      if (existsSync(secretPath)) renameSync(secretPath, `${secretPath}.vorher`)
+      renameSync(key, secretPath)
+    }
   })
-  out('Die Sicherung ist eingespielt. Der Stand davor bleibt als relais.db.vorher erhalten.')
+  const kept = databaseUrl ? 'relais.vorher.tar.gz' : 'relais.db.vorher'
+  out(
+    existsSync(join(dataDir, kept))
+      ? m`Die Sicherung ist eingespielt. Der Stand davor bleibt als ${kept} erhalten.`
+      : m`Die Sicherung ist eingespielt.`,
+  )
 }
 
 function help() {
-  out(`Relais auf der Kommandozeile
+  out(m`Relais auf der Kommandozeile
 
+  relais code                       Einrichtungscode für den ersten Zugang
   relais users                      Alle Zugänge anzeigen
   relais password <name>            Neues Passwort setzen und den Zwei-Faktor-Schutz ausschalten
   relais backup > datei.tar.gz      Datenbank und Schlüssel sichern, Relais läuft dabei weiter
@@ -157,8 +262,11 @@ const [command = 'help', ...rest] = process.argv.slice(2)
 
 try {
   switch (command) {
+    case 'code':
+      await showCode()
+      break
     case 'users':
-      listUsers()
+      await listUsers()
       break
     case 'password':
       await resetPassword(rest[0])
@@ -170,7 +278,7 @@ try {
       await restore(rest.includes('--force'))
       break
     case 'version':
-      out((JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version)
+      out(version)
       break
     case 'help':
     case '--help':
@@ -178,9 +286,9 @@ try {
       help()
       break
     default:
-      throw new Problem(`Den Befehl „${command}“ gibt es nicht. Alle Befehle zeigt: relais help`)
+      throw new Problem(m`Den Befehl „${command}“ gibt es nicht. Alle Befehle zeigt: relais help`)
   }
 } catch (error) {
-  note(error instanceof Problem ? error.message : `Unerwarteter Fehler: ${error instanceof Error ? error.message : String(error)}`)
+  note(error instanceof Problem ? error.text : m`Unerwarteter Fehler: ${reasonOf(error)}`)
   process.exitCode = 1
 }

@@ -1,3 +1,6 @@
+import { Problem } from '@shared/problem.ts'
+import { m } from '@shared/speech.ts'
+
 export const toIncident = () => {
-  throw new Error('In der Demo nicht enthalten')
+  throw new Problem(m`In der Demo nicht enthalten`)
 }

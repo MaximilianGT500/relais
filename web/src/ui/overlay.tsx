@@ -3,6 +3,7 @@ import { Dialog as BaseDialog } from '@base-ui/react/dialog'
 import { Toast as BaseToast } from '@base-ui/react/toast'
 import { X } from 'lucide-react'
 import { useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { t } from '../lib/i18n.ts'
 import { Button } from './controls.tsx'
 import { cx } from './cx.ts'
 
@@ -21,7 +22,7 @@ export function Drawer({ open, onClose, title, children }: { open: boolean; onCl
         >
           <div className="flex h-14 shrink-0 items-center gap-4 border-b border-line px-5 sm:px-8">
             <BaseDialog.Title className="mr-auto text-sm font-medium text-soft">{title}</BaseDialog.Title>
-            <BaseDialog.Close render={<Button look="quiet" aria-label="Schließen" icon={<X size={16} />} />} />
+            <BaseDialog.Close render={<Button look="quiet" aria-label={t`Schließen`} icon={<X size={16} />} />} />
           </div>
           <div ref={body} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-16 outline-hidden sm:px-8">
             {children}
@@ -58,7 +59,7 @@ export function Dialog({
         >
           <div className="mb-5 flex items-start justify-between gap-4">
             <BaseDialog.Title className="text-lg font-medium">{title}</BaseDialog.Title>
-            <BaseDialog.Close render={<Button look="quiet" aria-label="Schließen" icon={<X size={16} />} className="-mt-1 -mr-2" />} />
+            <BaseDialog.Close render={<Button look="quiet" aria-label={t`Schließen`} icon={<X size={16} />} className="-mt-1 -mr-2" />} />
           </div>
           {children}
         </BaseDialog.Popup>
@@ -91,7 +92,7 @@ export function Confirm({
           <AlertDialog.Title className="text-lg font-medium">{title}</AlertDialog.Title>
           <AlertDialog.Description className="mt-2 text-soft">{text}</AlertDialog.Description>
           <div className="mt-6 flex justify-end gap-2">
-            <AlertDialog.Close render={<Button look="quiet">Abbrechen</Button>} />
+            <AlertDialog.Close render={<Button look="quiet">{t`Abbrechen`}</Button>} />
             <Button
               look="danger"
               busy={busy}
@@ -127,7 +128,7 @@ export function notify(title: string, description?: string, data: ToastData = {}
   toasts.add({ title, ...(description ? { description } : {}), data, timeout: data.tone === 'fail' ? 9000 : 5000 })
 }
 
-export const complain = (error: Error) => notify('Das hat nicht geklappt', error.message, { tone: 'fail' })
+export const complain = (error: Error) => notify(t`Das hat nicht geklappt`, error.message, { tone: 'fail' })
 
 function ToastList() {
   const { toasts: items } = BaseToast.useToastManager<ToastData>()
@@ -155,7 +156,7 @@ function ToastList() {
             </button>
           )}
         </div>
-        <BaseToast.Close render={<Button look="quiet" aria-label="Schließen" icon={<X size={14} />} className="-mt-1.5 -mr-1.5" />} />
+        <BaseToast.Close render={<Button look="quiet" aria-label={t`Schließen`} icon={<X size={14} />} className="-mt-1.5 -mr-1.5" />} />
       </BaseToast.Content>
     </BaseToast.Root>
   ))
@@ -166,7 +167,10 @@ export function Toasts({ children }: { children: ReactNode }) {
     <BaseToast.Provider toastManager={toasts} limit={3}>
       {children}
       <BaseToast.Portal>
-        <BaseToast.Viewport className="fixed right-4 bottom-4 z-60 w-[calc(100vw-2rem)] max-xl:drawer:bottom-20 sm:right-6 sm:bottom-6 sm:w-96 xl:sheet:right-auto xl:sheet:left-6">
+        <BaseToast.Viewport
+          aria-label={t`Meldungen`}
+          className="fixed right-4 bottom-4 z-60 w-[calc(100vw-2rem)] max-xl:drawer:bottom-20 sm:right-6 sm:bottom-6 sm:w-96 xl:sheet:right-auto xl:sheet:left-6"
+        >
           <ToastList />
         </BaseToast.Viewport>
       </BaseToast.Portal>

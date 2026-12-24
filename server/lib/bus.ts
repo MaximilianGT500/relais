@@ -1,10 +1,11 @@
+import type { Text } from '../../shared/speech.ts'
 import { EventEmitter } from 'node:events'
 
 export interface LiveEvents {
   message: { ids: number[] }
   bounce: { id: number; message: number; rcpt: string; category: string; provider: string; at: number }
   queue: { total: number }
-  incident: { id: number; state: 'opened' | 'resolved' | 'updated'; title: string; severity: string }
+  incident: { id: number; state: 'opened' | 'resolved' | 'updated'; title: Text; severity: string }
   source: { id: string; ok: boolean }
   snapshot: { key: string }
 }

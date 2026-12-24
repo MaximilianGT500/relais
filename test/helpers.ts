@@ -1,13 +1,18 @@
+import { randomBytes } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import pg from 'pg'
 import { createRelais, type Relais } from '../server/app.ts'
 import { loadConfig } from '../server/config.ts'
 import { setLevel } from '../server/lib/log.ts'
 import type { RawLog } from '../server/parsers/postfix.ts'
 import type { NetworkTools, ProbeOutcome, RecordMap, RecordType } from '../server/sources/network.ts'
+import { createSpeech } from '../shared/speech.ts'
 
 setLevel('error')
+
+export const german = createSpeech('de').say
 
 export function readFixture(name: string): string {
   return readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')
@@ -61,32 +66,42 @@ export class FakeNetwork implements NetworkTools {
   }
 }
 
+export interface TestDatabase {
+  env: NodeJS.ProcessEnv
+  drop: () => Promise<void>
+}
+
+export async function testDatabase(): Promise<TestDatabase> {
+  const base = process.env.TEST_DATABASE_URL
+  if (!base) return { env: {}, drop: async () => {} }
+  const name = `relais_test_${randomBytes(6).toString('hex')}`
+  const run = async (sql: string) => {
+    const client = new pg.Client({ connectionString: base })
+    await client.connect()
+    await client.query(sql)
+    await client.end()
+  }
+  await run(`CREATE DATABASE ${name}`)
+  const url = new URL(base)
+  url.pathname = `/${name}`
+  return { env: { DATABASE_URL: url.toString() }, drop: () => run(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`) }
+}
+
 export interface TestRelais extends Relais {
   setupCode: string
   close: () => Promise<void>
 }
 
-export function openRelais(env: NodeJS.ProcessEnv = {}, network: NetworkTools = new FakeNetwork()): TestRelais {
+export async function openRelais(env: NodeJS.ProcessEnv = {}, network: NetworkTools = new FakeNetwork()): Promise<TestRelais> {
   const dir = mkdtempSync(join(tmpdir(), 'relais-test-'))
-  const write = process.stdout.write
-  let printed = ''
-  process.stdout.write = ((chunk: string) => {
-    printed += chunk
-    return true
-  }) as typeof process.stdout.write
-  setLevel('info')
-  let relais: Relais
-  try {
-    relais = createRelais(loadConfig({ ...env, DATA_DIR: dir }), { network })
-  } finally {
-    process.stdout.write = write
-    setLevel('error')
-  }
+  const database = await testDatabase()
+  const relais = await createRelais(loadConfig({ ...database.env, ...env, DATA_DIR: dir }), { network })
   return {
     ...relais,
-    setupCode: /Einrichtungscode: (\w+)/.exec(printed)?.[1] ?? '',
+    setupCode: relais.accounts.setupCode ?? '',
     close: async () => {
       await relais.stop()
+      await database.drop()
       rmSync(dir, { recursive: true, force: true })
     },
   }
@@ -137,7 +152,7 @@ export interface DeliveryView {
   attempts: number
 }
 
-export function deliveriesOf(relais: Relais): DeliveryView[] {
+export function deliveriesOf(relais: Relais): Promise<DeliveryView[]> {
   return relais.ctx.db.all<DeliveryView & Record<string, string | number | null>>(
     'SELECT rcpt, status, direction, category, kind, attempts FROM deliveries ORDER BY rcpt, id',
   )

@@ -3,13 +3,23 @@ import { useState, type ChangeEvent, type SubmitEvent } from 'react'
 import { DNS_PROVIDERS, type DnsAccount, type DnsProviderId } from '@shared/dns.ts'
 import { send, useSend } from '../../lib/api.ts'
 import { plural } from '../../lib/format.ts'
+import { say, speech, t } from '../../lib/i18n.ts'
 import { Button, Field, Input, SecretInput, Select } from '../../ui/controls.tsx'
 import { Dialog, notify } from '../../ui/overlay.tsx'
 import { Steps } from '../settings/form.tsx'
 
 const OPTIONS = (Object.keys(DNS_PROVIDERS) as DnsProviderId[])
-  .map((value) => ({ value, label: DNS_PROVIDERS[value].title, ...(DNS_PROVIDERS[value].note ? { hint: DNS_PROVIDERS[value].note } : {}) }))
-  .toSorted((a, b) => a.label.localeCompare(b.label, 'de'))
+  .map((value) => ({
+    value,
+    label: DNS_PROVIDERS[value].title,
+    ...(DNS_PROVIDERS[value].note ? { hint: say(DNS_PROVIDERS[value].note) } : {}),
+  }))
+  .toSorted((a, b) => a.label.localeCompare(b.label, speech.locale))
+
+export function zonesText(zones: string[], most: number): string {
+  const names = zones.slice(0, most).join(', ')
+  return `${plural(zones.length, t`Zone`, t`Zonen`)}: ${zones.length > most ? t`${names} und weitere` : names}`
+}
 
 export type Connecting = { provider: DnsProviderId | null } | { account: DnsAccount }
 
@@ -33,10 +43,8 @@ function ConnectForm({ target, onClose }: { target: Connecting; onClose: () => v
     save.mutate(undefined, {
       onSuccess: (saved) => {
         notify(
-          account ? 'Verbindung gespeichert' : `${saved.name} ist verbunden`,
-          saved.zones.length === 0
-            ? 'In diesem Konto liegt noch keine deiner Domains.'
-            : `${plural(saved.zones.length, 'Zone', 'Zonen')}: ${saved.zones.slice(0, 4).join(', ')}${saved.zones.length > 4 ? ' und weitere' : ''}`,
+          account ? t`Verbindung gespeichert` : t`${saved.name} ist verbunden`,
+          saved.zones.length === 0 ? t`In diesem Konto liegt noch keine deiner Domains.` : zonesText(saved.zones, 4),
         )
         onClose()
       },
@@ -46,10 +54,10 @@ function ConnectForm({ target, onClose }: { target: Connecting; onClose: () => v
   return (
     <form onSubmit={submit} className="grid gap-5">
       {!account && (
-        <Field label="Anbieter">
+        <Field label={t`Anbieter`}>
           {() => (
             <Select
-              label="Anbieter"
+              label={t`Anbieter`}
               className="h-9"
               value={provider}
               options={OPTIONS}
@@ -63,7 +71,7 @@ function ConnectForm({ target, onClose }: { target: Connecting; onClose: () => v
         </Field>
       )}
       <div className="grid gap-3 rounded-md border border-line p-4">
-        <Steps items={info.steps} />
+        <Steps items={info.steps.map(say)} />
         {info.url && (
           <a
             href={info.url}
@@ -71,7 +79,7 @@ function ConnectForm({ target, onClose }: { target: Connecting; onClose: () => v
             rel="noreferrer"
             className="inline-flex w-fit items-center gap-1.5 text-sm font-medium underline underline-offset-4"
           >
-            {info.title} öffnen
+            {t`${info.title} öffnen`}
             <ExternalLink size={13} />
           </a>
         )}
@@ -81,17 +89,17 @@ function ConnectForm({ target, onClose }: { target: Connecting; onClose: () => v
         const kept = typeof stored === 'object' && stored.set
         const shared = {
           value: config[field.key] ?? '',
-          placeholder: kept ? 'Gespeichert, zum Ändern neu eingeben' : field.placeholder,
+          placeholder: kept ? t`Gespeichert, zum Ändern neu eingeben` : field.placeholder,
           required: !field.optional && !kept,
           onChange: (event: ChangeEvent<HTMLInputElement>) => setConfig({ ...config, [field.key]: event.target.value }),
         }
         return (
-          <Field key={`${provider} ${field.key}`} label={field.optional ? `${field.label}, freiwillig` : field.label}>
+          <Field key={`${provider} ${field.key}`} label={say(field.optional ? t`${field.label}, freiwillig` : field.label)}>
             {(id) => (field.secret ? <SecretInput id={id} {...shared} /> : <Input id={id} {...shared} />)}
           </Field>
         )
       })}
-      <Field label="Name in Relais, freiwillig" hint="Hilft, wenn du mehrere Konten beim selben Anbieter hast.">
+      <Field label={t`Name in Relais, freiwillig`} hint={t`Hilft, wenn du mehrere Konten beim selben Anbieter hast.`}>
         {(id) => <Input id={id} value={name} maxLength={60} placeholder={info.title} onChange={(event) => setName(event.target.value)} />}
       </Field>
       {error && (
@@ -100,11 +108,9 @@ function ConnectForm({ target, onClose }: { target: Connecting; onClose: () => v
         </p>
       )}
       <div className="mt-1 flex justify-end gap-2">
-        <Button look="quiet" onClick={onClose}>
-          Abbrechen
-        </Button>
+        <Button look="quiet" onClick={onClose}>{t`Abbrechen`}</Button>
         <Button type="submit" look="solid" busy={save.isPending}>
-          {account ? 'Prüfen und speichern' : 'Verbinden'}
+          {account ? t`Prüfen und speichern` : t`Verbinden`}
         </Button>
       </div>
     </form>
@@ -116,7 +122,7 @@ export function ConnectDialog({ target, onClose }: { target: Connecting | null; 
     <Dialog
       open={target !== null}
       onClose={onClose}
-      title={target && 'account' in target ? `${target.account.name} bearbeiten` : 'DNS-Anbieter verbinden'}
+      title={target && 'account' in target ? t`${target.account.name} bearbeiten` : t`DNS-Anbieter verbinden`}
     >
       {target && <ConnectForm target={target} onClose={onClose} />}
     </Dialog>

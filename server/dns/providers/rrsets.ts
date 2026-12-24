@@ -1,4 +1,5 @@
 import { canonical, fromZoneText, relativeName, type ZoneSet } from '../../../shared/records.ts'
+import type { Text } from '../../../shared/speech.ts'
 import { lockOf } from '../client.ts'
 
 const WITH_HOST: Record<string, number> = { CNAME: 0, NS: 0, PTR: 0, ALIAS: 0, MX: 1, SRV: 3 }
@@ -20,7 +21,7 @@ export const nameOf = (label: string, zone: string) => (label === '' || label ==
 export function zoneSet(
   zone: string,
   editable: string[],
-  entry: { name: string; type: string; ttl: number | null; values: string[]; locked?: string | null },
+  entry: { name: string; type: string; ttl: number | null; values: string[]; locked?: Text | null },
 ): ZoneSet {
   return {
     name: entry.name,

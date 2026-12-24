@@ -1,3 +1,4 @@
+import { t } from '../../web/src/lib/i18n.ts'
 import { notify } from '../../web/src/ui/overlay.tsx'
 
 function submitWithoutFormPermission() {
@@ -13,7 +14,7 @@ function submitWithoutFormPermission() {
 function explainMissingDownloads() {
   const open = HTMLAnchorElement.prototype.click
   HTMLAnchorElement.prototype.click = function click() {
-    if (this.hasAttribute('download')) notify('Das ist nur eine Demo', 'Downloads gibt es erst in deiner eigenen Installation.')
+    if (this.hasAttribute('download')) notify(t`Das ist nur eine Demo`, t`Downloads gibt es erst in deiner eigenen Installation.`)
     else open.call(this)
   }
 }

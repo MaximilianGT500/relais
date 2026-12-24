@@ -1,5 +1,5 @@
 <div align="center">
-  <a href="https://lunoxia-studio.de/relais"><img height="128" alt="Relais" src="docs/bilder/logo.svg"></a>
+  <a href="https://lunoxia-studio.de/relais/"><img height="128" alt="Relais" src="docs/bilder/logo.svg"></a>
 </div>
 
 # Verhaltenskodex für Relais

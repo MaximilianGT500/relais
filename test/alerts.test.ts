@@ -4,7 +4,8 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import type { QueueItem } from '../shared/types.ts'
-import { openRelais } from './helpers.ts'
+import { unpackText } from '../shared/speech.ts'
+import { german, openRelais } from './helpers.ts'
 
 const MINUTE = 60_000
 
@@ -51,42 +52,42 @@ const queueOf = (length: number, now: number): QueueItem[] =>
   }))
 
 test('ein Alarm öffnet einmal, bleibt stehen und meldet sich nach fünf ruhigen Minuten ab', async (t) => {
-  const relais = openRelais()
+  const relais = await openRelais()
   t.after(() => relais.close())
   const { received, url } = await receiver(t)
   const { ctx, alerts } = relais
-  alerts.saveChannel(null, {
+  await alerts.saveChannel(null, {
     type: 'webhook',
     name: 'Test',
     enabled: true,
     digest: false,
     config: { url: `${url}/hook`, secret: 'geheim' },
   })
-  ctx.settings.update('general', { publicUrl: 'https://relais.example.com' })
+  await ctx.settings.update('general', { publicUrl: 'https://relais.example.com' })
   const now = Date.now()
   const open = () => ctx.db.value<number>("SELECT count(*) FROM incidents WHERE rule = 'queue_size' AND resolved_at IS NULL")
 
-  ctx.snapshots.put('queue', queueOf(80, now))
-  alerts.evaluate(now)
-  alerts.evaluate(now + MINUTE)
+  await ctx.snapshots.put('queue', queueOf(80, now))
+  await alerts.evaluate(now)
+  await alerts.evaluate(now + MINUTE)
   await until(() => received.length > 0)
-  assert.equal(open(), 1)
+  assert.equal(await open(), 1)
   assert.equal(received.length, 1)
   assert.equal(received[0]!.body.title, '80 Nachrichten warten')
   assert.equal(received[0]!.body.link, 'https://relais.example.com/warteschlange')
   assert.equal(received[0]!.signature, `sha256=${createHmac('sha256', 'geheim').update(received[0]!.raw).digest('hex')}`)
 
-  ctx.snapshots.put('queue', [])
-  alerts.evaluate(now + 2 * MINUTE)
-  assert.equal(open(), 1)
-  alerts.evaluate(now + 8 * MINUTE)
+  await ctx.snapshots.put('queue', [])
+  await alerts.evaluate(now + 2 * MINUTE)
+  assert.equal(await open(), 1)
+  await alerts.evaluate(now + 8 * MINUTE)
   await until(() => received.length > 1)
-  assert.equal(open(), 0)
+  assert.equal(await open(), 0)
   assert.equal(received[1]!.body.event, 'resolved')
 })
 
 test('kurze Aussetzer lösen einen Alarm nicht auf', async (t) => {
-  const relais = openRelais()
+  const relais = await openRelais()
   t.after(() => relais.close())
   const { ctx, alerts } = relais
   const now = Date.now()
@@ -98,42 +99,42 @@ test('kurze Aussetzer lösen einen Alarm nicht auf', async (t) => {
     [5, 0],
     [9, 0],
   ] as const) {
-    ctx.snapshots.put('queue', queueOf(length, now))
-    alerts.evaluate(now + minute * MINUTE)
+    await ctx.snapshots.put('queue', queueOf(length, now))
+    await alerts.evaluate(now + minute * MINUTE)
   }
-  assert.equal(open(), 1)
-  assert.equal(ctx.db.value('SELECT count(*) FROM incidents'), 1)
+  assert.equal(await open(), 1)
+  assert.equal(await ctx.db.value('SELECT count(*) FROM incidents'), 1)
 })
 
 test('stumme Regeln melden nichts, zeigen den Alarm aber an', async (t) => {
-  const relais = openRelais()
+  const relais = await openRelais()
   t.after(() => relais.close())
   const { received, url } = await receiver(t)
   const { ctx, alerts } = relais
-  alerts.saveChannel(null, { type: 'discord', name: 'Test', enabled: true, digest: false, config: { url } })
-  alerts.updateRule('queue_size', { mutedUntil: Date.now() + 60 * MINUTE, params: { count: 10 } })
-  ctx.snapshots.put('queue', queueOf(12, Date.now()))
-  alerts.evaluate()
+  await alerts.saveChannel(null, { type: 'discord', name: 'Test', enabled: true, digest: false, config: { url } })
+  await alerts.updateRule('queue_size', { mutedUntil: Date.now() + 60 * MINUTE, params: { count: 10 } })
+  await ctx.snapshots.put('queue', queueOf(12, Date.now()))
+  await alerts.evaluate()
   await new Promise((resolve) => setTimeout(resolve, 80))
-  assert.equal(ctx.db.value("SELECT count(*) FROM incidents WHERE rule = 'queue_size'"), 1)
+  assert.equal(await ctx.db.value("SELECT count(*) FROM incidents WHERE rule = 'queue_size'"), 1)
   assert.equal(received.length, 0)
-  alerts.updateRule('queue_size', { enabled: false })
-  assert.equal(ctx.db.value("SELECT count(*) FROM incidents WHERE rule = 'queue_size' AND resolved_at IS NULL"), 0)
+  await alerts.updateRule('queue_size', { enabled: false })
+  assert.equal(await ctx.db.value("SELECT count(*) FROM incidents WHERE rule = 'queue_size' AND resolved_at IS NULL"), 0)
 })
 
 test('neue Bounces kommen gebündelt und ohne Erwähnungen in Discord an', async (t) => {
-  const relais = openRelais()
+  const relais = await openRelais()
   t.after(() => relais.close())
   const { received, url } = await receiver(t)
   const { ctx, alerts } = relais
-  alerts.saveChannel(null, { type: 'discord', name: 'Test', enabled: true, digest: false, config: { url } })
-  ctx.ledger.batch(() => {
+  await alerts.saveChannel(null, { type: 'discord', name: 'Test', enabled: true, digest: false, config: { url } })
+  await ctx.ledger.batch(async () => {
     for (const name of ['mia', 'lea', '@everyone']) {
-      const message = ctx.ledger.createMessage({ source: 'mailcow', direction: 'out', status: 'bounced', first_at: Date.now() })
-      ctx.ledger.createDelivery({
+      const message = await ctx.ledger.createMessage({ source: 'server', direction: 'out', status: 'bounced', first_at: Date.now() })
+      await ctx.ledger.createDelivery({
         message,
         rcpt: `${name}@gmail.com`,
-        source: 'mailcow',
+        source: 'server',
         direction: 'out',
         status: 'bounced',
         provider: 'google',
@@ -142,7 +143,7 @@ test('neue Bounces kommen gebündelt und ohne Erwähnungen in Discord an', async
       })
     }
   })
-  alerts.flushBounces()
+  await alerts.flushBounces()
   await until(() => received.length > 0)
   const [embed] = received[0]!.body.embeds
   assert.equal(embed.title, '3 neue Bounces')
@@ -154,28 +155,28 @@ test('neue Bounces kommen gebündelt und ohne Erwähnungen in Discord an', async
 })
 
 test('beim Bearbeiten eines Kanals bleibt das Geheimnis erhalten, Pflichtfelder werden geprüft', async (t) => {
-  const relais = openRelais()
+  const relais = await openRelais()
   t.after(() => relais.close())
   const { received, url } = await receiver(t)
   const { alerts } = relais
-  assert.throws(
+  await assert.rejects(
     () => alerts.saveChannel(null, { type: 'telegram', name: 'Handy', enabled: true, digest: false, config: { chat: '1' } }),
     /Bot-Token fehlt/,
   )
-  assert.throws(
+  await assert.rejects(
     () =>
       alerts.saveChannel(null, { type: 'discord', name: 'Server', enabled: true, digest: false, config: { url: 'javascript:alert(1)' } }),
     /https/,
   )
-  const id = alerts.saveChannel(null, { type: 'slack', name: 'Team', enabled: true, digest: false, config: { url: `${url}/geheim` } })
-  alerts.saveChannel(id, { type: 'slack', name: 'Team neu', enabled: true, digest: false, config: {} })
-  assert.deepEqual(alerts.channels()[0]!.config, { url: { set: true } })
+  const id = await alerts.saveChannel(null, { type: 'slack', name: 'Team', enabled: true, digest: false, config: { url: `${url}/geheim` } })
+  await alerts.saveChannel(id, { type: 'slack', name: 'Team neu', enabled: true, digest: false, config: {} })
+  assert.deepEqual((await alerts.channels())[0]!.config, { url: { set: true } })
   assert.equal(await alerts.test(id), null)
   assert.equal(received[0]!.path, '/geheim')
 })
 
 test('DNS: fremde Änderungen werden gemeldet, eigene und schon eingetragene nicht', async (t) => {
-  const relais = openRelais()
+  const relais = await openRelais()
   t.after(() => relais.close())
   const { ctx, alerts } = relais
   const now = Date.now()
@@ -187,14 +188,14 @@ test('DNS: fremde Änderungen werden gemeldet, eigene und schon eingetragene nic
       'v=spf1 mx -all',
       'v=spf1 +all',
     ])
-  changed('example.com', now - MINUTE)
-  changed('example.org', now - MINUTE)
-  changed('example.net', now - 7 * 60 * MINUTE)
-  ctx.db.run(
+  await changed('example.com', now - MINUTE)
+  await changed('example.org', now - MINUTE)
+  await changed('example.net', now - 7 * 60 * MINUTE)
+  await ctx.db.run(
     "INSERT INTO dns_edits (at, actor, zone, name, type, before, after) VALUES (?, 'Emi', 'example.org', '_dmarc.example.org', 'TXT', '[]', '[]')",
     [now - 5 * MINUTE],
   )
-  ctx.settings.update('checks', { domains: ['example.com'], hostname: 'mail.example.com' })
+  await ctx.settings.update('checks', { domains: ['example.com'], hostname: 'mail.example.com' })
   const record = (pending: number | null) => ({
     type: 'TXT',
     name: 'example.com',
@@ -220,16 +221,58 @@ test('DNS: fremde Änderungen werden gemeldet, eigene und schon eingetragene nic
       },
     ],
   })
-  const subjects = (rule: string) =>
-    ctx.db
-      .all<{ subject: string }>('SELECT subject FROM incidents WHERE rule = ? AND resolved_at IS NULL', [rule])
-      .map((row) => row.subject)
+  const subjects = async (rule: string) =>
+    (await ctx.db.all<{ subject: string }>('SELECT subject FROM incidents WHERE rule = ? AND resolved_at IS NULL', [rule])).map(
+      (row) => row.subject,
+    )
 
-  ctx.snapshots.put('domain.example.com', report(now))
-  alerts.evaluate(now)
-  assert.deepEqual(subjects('dns_change'), ['change:1'])
-  assert.deepEqual(subjects('dns'), [])
-  ctx.snapshots.put('domain.example.com', report(null))
-  alerts.evaluate(now + MINUTE)
-  assert.deepEqual(subjects('dns'), ['example.com:spf'])
+  await ctx.snapshots.put('domain.example.com', report(now))
+  await alerts.evaluate(now)
+  assert.deepEqual(await subjects('dns_change'), ['change:1'])
+  assert.deepEqual(await subjects('dns'), [])
+  await ctx.snapshots.put('domain.example.com', report(null))
+  await alerts.evaluate(now + MINUTE)
+  assert.deepEqual(await subjects('dns'), ['example.com:spf'])
+})
+
+test('DNS: lange Schlüssel stehen gekürzt in der Meldung', async (t) => {
+  const relais = await openRelais()
+  t.after(() => relais.close())
+  const { ctx, alerts } = relais
+  const now = Date.now()
+  await ctx.db.run("INSERT INTO domain_changes (domain, at, record, before, after) VALUES ('example.com', ?, 'DKIM', NULL, ?)", [
+    now - MINUTE,
+    `v=DKIM1; k=rsa; p=MIIB${'A'.repeat(300)}0123456789abcdef`,
+  ])
+  await alerts.evaluate(now)
+  const { detail } = (await ctx.db.get<{ detail: string }>("SELECT detail FROM incidents WHERE rule = 'dns_change'"))!
+  assert.equal(german(unpackText(detail)), 'Vorher: kein Eintrag. Jetzt: v=DKIM1; k=rsa; p=MIIB…0123456789abcdef')
+})
+
+test('der Tagesbericht kommt in der eingestellten Sprache und nur an die gewählten Kanäle', async (t) => {
+  const relais = await openRelais()
+  t.after(() => relais.close())
+  const { received, url } = await receiver(t)
+  const { ctx, alerts } = relais
+  const channel = (name: string, digest: boolean) =>
+    alerts.saveChannel(null, { type: 'webhook', name, enabled: true, digest, config: { url: `${url}/${name}` } })
+  await channel('mit', true)
+  await channel('ohne', false)
+  await ctx.snapshots.put('queue', queueOf(80, Date.now()))
+  await alerts.evaluate()
+  await until(() => received.length > 1)
+  received.length = 0
+  await ctx.settings.update('general', { language: 'fr' })
+  await ctx.settings.update('digest', { enabled: true, hour: new Date().getHours() })
+  await ctx.scheduler.trigger('system.digest')
+  await ctx.scheduler.trigger('system.digest')
+  await until(() => received.length > 0)
+  assert.deepEqual(
+    received.map(({ path }) => path),
+    ['/mit'],
+  )
+  const { title, detail, fields } = received[0]!.body
+  assert.equal(title, 'Rapport quotidien')
+  assert.equal(detail, '1 alerte encore ouverte.')
+  assert.equal(fields.at(-1).value, '80 messages en attente')
 })

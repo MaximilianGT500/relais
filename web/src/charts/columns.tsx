@@ -1,6 +1,7 @@
-import { useId, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useId, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import type { Point } from '@shared/types.ts'
 import { count, short } from '../lib/format.ts'
+import { t } from '../lib/i18n.ts'
 import {
   Bubble,
   BubbleRows,
@@ -33,6 +34,7 @@ export function ColumnChart({
   label,
   legend = true,
   format = count,
+  actions,
 }: {
   points: Point[]
   bounds: Bounds
@@ -41,6 +43,7 @@ export function ColumnChart({
   label: string
   legend?: boolean
   format?: (value: number) => string
+  actions?: ReactNode
 }) {
   const [ref, width] = useWidth<HTMLDivElement>()
   const [active, setActive] = useState<number | null>(null)
@@ -71,11 +74,14 @@ export function ColumnChart({
     <figure className="min-w-0">
       <div className="mb-3 flex min-h-8 items-center justify-between gap-4">
         {legend ? <Legend series={series} totals={totals} format={format} /> : <span />}
-        <TableToggle shown={asTable} onToggle={() => setAsTable(!asTable)} />
+        <div className="flex shrink-0 items-center gap-1">
+          {actions}
+          <TableToggle shown={asTable} onToggle={() => setAsTable(!asTable)} />
+        </div>
       </div>
       {asTable ? (
         <DataTable
-          head={['Zeitraum', ...series.map((entry) => entry.label)]}
+          head={[t`Zeitraum`, ...series.map((entry) => entry.label)]}
           rows={points.map((point) => [bucketTitle(point.ts, bounds.step), ...series.map((entry) => point[entry.key] ?? 0)])}
         />
       ) : (
@@ -167,8 +173,7 @@ export function ColumnChart({
             </Bubble>
           )}
           <span id={hint} className="sr-only">
-            {series.map((entry) => `${entry.label}: ${format(totals[entry.key] ?? 0)}`).join(', ')}. Mit den Pfeiltasten durch die Zeit
-            gehen.
+            {t`${series.map((entry) => `${entry.label}: ${format(totals[entry.key] ?? 0)}`).join(', ')}. Mit den Pfeiltasten durch die Zeit gehen.`}
           </span>
           <span className="sr-only" aria-live="polite">
             {hovered &&

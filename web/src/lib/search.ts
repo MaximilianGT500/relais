@@ -1,6 +1,7 @@
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useCallback } from 'react'
 import type { Range } from '@shared/types.ts'
+import { t } from './i18n.ts'
 
 export const KEYS = [
   'range',
@@ -23,6 +24,7 @@ export const KEYS = [
   'priority',
   'm',
   's',
+  'a',
 ] as const
 
 export type SearchKey = (typeof KEYS)[number]
@@ -64,13 +66,13 @@ export function useFilters(): [Search, (patch: Search, options?: { replace?: boo
 }
 
 export const RANGES: { value: Range; label: string; brief: string }[] = [
-  { value: '1h', label: 'Letzte Stunde', brief: '1 Std.' },
-  { value: '6h', label: 'Letzte 6 Stunden', brief: '6 Std.' },
-  { value: '24h', label: 'Letzte 24 Stunden', brief: '24 Std.' },
-  { value: '7d', label: 'Letzte 7 Tage', brief: '7 Tage' },
-  { value: '30d', label: 'Letzte 30 Tage', brief: '30 Tage' },
-  { value: '90d', label: 'Letzte 90 Tage', brief: '90 Tage' },
-  { value: '1y', label: 'Letztes Jahr', brief: '1 Jahr' },
+  { value: '1h', label: t`Letzte Stunde`, brief: t`1 Std.` },
+  { value: '6h', label: t`Letzte 6 Stunden`, brief: t`6 Std.` },
+  { value: '24h', label: t`Letzte 24 Stunden`, brief: t`24 Std.` },
+  { value: '7d', label: t`Letzte 7 Tage`, brief: t`7 Tage` },
+  { value: '30d', label: t`Letzte 30 Tage`, brief: t`30 Tage` },
+  { value: '90d', label: t`Letzte 90 Tage`, brief: t`90 Tage` },
+  { value: '1y', label: t`Letztes Jahr`, brief: t`1 Jahr` },
 ]
 
 export function useRange(fallback: Range = '24h'): Range {

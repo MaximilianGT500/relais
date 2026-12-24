@@ -1,4 +1,5 @@
 import { canonical, relativeName, type PlannedSet } from '../../../shared/records.ts'
+import { m } from '../../../shared/speech.ts'
 import {
   DnsHttp,
   asciiName,
@@ -40,7 +41,7 @@ export class PorkbunClient extends DnsHttp implements DnsClient {
 
   protected explain(_status: number, body: unknown): string | null {
     const said = (body as { message?: string } | null)?.message ?? null
-    if (said && /not opted in to api/i.test(said)) return 'Für diese Domain ist der API-Zugriff bei Porkbun noch ausgeschaltet'
+    if (said && /not opted in to api/i.test(said)) return m`Für diese Domain ist der API-Zugriff bei Porkbun noch ausgeschaltet`
     return said
   }
 

@@ -1,5 +1,7 @@
-import type { DeliveryItem, MessageDetail, ScanDetail } from '@shared/types.ts'
-import type { LogLine } from '@shared/types.ts'
+import { Problem } from '@shared/problem.ts'
+import { m } from '@shared/speech.ts'
+import type { DeliveryItem, LogLine, MessageDetail, ScanDetail } from '@shared/types.ts'
+import { START } from './clock.ts'
 
 export interface Snapshot {
   at: number
@@ -16,9 +18,9 @@ type StoredMessage = Omit<MessageDetail, 'scan'> & { scan: number | null }
 
 async function load<T>(name: string): Promise<T> {
   if (location.protocol === 'file:')
-    throw new Error('Die Demo braucht einen Webserver. Direkt aus einem Ordner geöffnet, darf der Browser ihre Daten nicht laden.')
-  const response = await fetch(`data/${name}`)
-  if (!response.ok) throw new Error('Die Demo konnte ihre Daten nicht laden')
+    throw new Problem(m`Die Demo braucht einen Webserver. Direkt aus einem Ordner geöffnet, darf der Browser ihre Daten nicht laden.`)
+  const response = await fetch(`data/${name}?v=${START}`)
+  if (!response.ok) throw new Problem(m`Die Demo konnte ihre Daten nicht laden`)
   return (await response.json()) as T
 }
 

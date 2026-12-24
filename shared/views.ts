@@ -1,7 +1,9 @@
 import type { DnsEditItem, DomainHosting } from './dns.ts'
-import type { FailureKind } from './failures.ts'
+import type { FailureCategory, FailureKind } from './failures.ts'
 import type { PublicSettings } from './settings.ts'
-import type { ScanAction } from './status.ts'
+import type { ServiceType } from './services.ts'
+import { type Text } from './speech.ts'
+import type { ScanAction, Status } from './status.ts'
 import type {
   AuditItem,
   BanInfo,
@@ -10,6 +12,7 @@ import type {
   ChannelItem,
   ChannelType,
   ContainerInfo,
+  DeliveryItem,
   DmarcReportItem,
   DmarcSource,
   DmarcSummary,
@@ -23,6 +26,7 @@ import type {
   MailAlias,
   MailDomain,
   MailRoute,
+  MailServerInfo,
   Mailbox,
   Point,
   ProbeResult,
@@ -34,11 +38,12 @@ import type {
   RspamdStat,
   RuleItem,
   ServerReport,
-  SesAccount,
-  SesConfigurationSet,
-  SesIdentity,
-  SesPoint,
-  SesSuppressed,
+  ServiceAccount,
+  ServiceDomain,
+  ServiceItem,
+  ServicePoint,
+  ServiceSet,
+  ServiceSuppressed,
   SourceStatus,
   TlsReportItem,
   TokenItem,
@@ -50,6 +55,43 @@ export interface Bounds {
   from: number
   to: number
   step: number
+}
+
+export interface RecipientBlock {
+  service: number
+  type: ServiceType
+  name: string
+  entry: ServiceSuppressed
+  removable: boolean
+}
+
+export interface RecipientItem {
+  address: string
+  provider: string | null
+  status: Status | null
+  category: FailureCategory | null
+  kind: FailureKind | null
+  delivered: number
+  failed: number
+  at: number | null
+  blocks: RecipientBlock[]
+}
+
+export interface RecipientOverview {
+  range: Bounds
+  totals: { addresses: number; failing: number; blocked: number }
+  items: RecipientItem[]
+  more: boolean
+}
+
+export interface RecipientDetail {
+  address: string
+  provider: string | null
+  firstAt: number | null
+  deliveredAt: number | null
+  counts: Partial<Record<Status, number>>
+  items: DeliveryItem[]
+  blocks: RecipientBlock[]
 }
 
 export interface Snapshot<T> {
@@ -67,6 +109,9 @@ export interface Badges {
   incidents: number
   queue: number
   quarantine: number
+  server: MailServerInfo
+  rspamd: boolean
+  sending: { id: number; type: ServiceType; name: string }[]
   sources: Pick<SourceStatus, 'id' | 'title' | 'group' | 'enabled' | 'ok' | 'lastOkAt' | 'lastError'>[]
 }
 
@@ -139,18 +184,37 @@ export interface RspamdOverview {
   direct: boolean
 }
 
-export interface SesOverview {
+export interface SendingEntry {
+  item: ServiceItem
+  account: Snapshot<ServiceAccount> | null
+  stats: RouteStats
+  series: Point[]
+  domains: number | null
+  verified: number | null
+  suppressed: number | null
+}
+
+export interface SendingOverview {
   range: Bounds
-  account: Snapshot<SesAccount> | null
-  statistics: Snapshot<SesPoint[]> | null
-  identities: Snapshot<SesIdentity[]> | null
-  sets: Snapshot<SesConfigurationSet[]> | null
-  suppressed: Snapshot<SesSuppressed[]> | null
+  items: SendingEntry[]
+  secure: boolean
+}
+
+export interface SendingDetail {
+  range: Bounds
+  item: ServiceItem
+  can: { suppress: boolean; unsuppress: boolean; addDomain: boolean; returnPath: boolean; connect: boolean }
+  secure: boolean
+  account: Snapshot<ServiceAccount> | null
+  statistics: Snapshot<ServicePoint[]> | null
+  domains: Snapshot<ServiceDomain[]> | null
+  sets: Snapshot<ServiceSet[]> | null
+  suppressed: Snapshot<ServiceSuppressed[]> | null
   series: Point[]
   engagement: { delivered: number; opened: number; clicked: number; complained: number }
   bounceRate: GaugePoint[]
   complaintRate: GaugePoint[]
-  intake: Pick<PublicSettings['ses'], 'enabled' | 'events' | 'topics' | 'region'> & { hook: string | null; lastEventAt: number | null }
+  own: string[]
 }
 
 export interface MailboxEntry extends Mailbox {
@@ -187,7 +251,7 @@ export interface RouteStats {
 }
 
 export interface RouteEntry extends MailRoute {
-  title: string
+  title: Text
   domains: string[]
   mailboxes: string[]
   stats: RouteStats
@@ -196,7 +260,7 @@ export interface RouteEntry extends MailRoute {
 export interface RouteDomain {
   name: string
   route: number | null
-  ses: 'verified' | 'pending' | 'missing' | null
+  standing: { route: number; service: number; title: string; state: 'verified' | 'pending' | 'missing' }[]
   mailboxes: { address: string; route: number | null }[]
 }
 
@@ -207,7 +271,7 @@ export interface RouteOverview {
   routes: RouteEntry[]
   direct: RouteStats
   domains: RouteDomain[]
-  ses: { connected: boolean; region: string }
+  stored: { id: number; type: ServiceType; name: string; region: string | null }[]
 }
 
 export interface LoginGroup {
@@ -256,7 +320,7 @@ export interface DomainOverview {
   changes: DomainChange[]
   hosting: DomainHosting[]
   edits: DnsEditItem[]
-  mailcow: string[]
+  hosted: string[]
   writable: boolean | null
 }
 
@@ -281,8 +345,8 @@ export interface IncidentOverview {
   closed: IncidentItem[]
   rules: RuleItem[]
   channels: ChannelItem[]
-  types: { type: ChannelType; title: string; fields: ChannelField[] }[]
-  sent: { id: number; at: number; channel: string; title: string; ok: number; error: string | null }[]
+  types: { type: ChannelType; title: Text; fields: ChannelField[] }[]
+  sent: { id: number; at: number; channel: string; title: Text; ok: number; error: Text | null }[]
 }
 
 export interface SettingsOverview {
@@ -291,7 +355,7 @@ export interface SettingsOverview {
   users: UserItem[]
   tokens: TokenItem[]
   audit: AuditItem[]
-  storage: { bytes: number; messages: number; logs: number; scans: number }
+  storage: { engine: 'sqlite' | 'postgres'; bytes: number; messages: number; logs: number; scans: number }
 }
 
 export type QueueOverview = Snapshot<QueueItem[]> | { at: null; data: QueueItem[] }

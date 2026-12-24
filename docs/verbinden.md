@@ -1,18 +1,22 @@
 # Verbinden
 
-Alle Verbindungen richtest du im Browser unter **Einstellungen** ein. Bei jeder gibt es **Verbindung testen**, und der Test nennt dir den Grund, wenn etwas fehlt.
+Alle Verbindungen richtest du im Browser ein. Bei jeder prüft Relais den Zugang, bevor es ihn speichert, und nennt dir den Grund, wenn etwas fehlt.
 
-- [Mailcow](#mailcow)
+- [Mailserver](#mailserver): [Mailcow](#mailcow) oder [Stalwart](#stalwart)
 - [Rspamd](#rspamd)
-- [Amazon SES](#amazon-ses)
+- [Versanddienste](#versanddienste): [Amazon SES](#amazon-ses) und zehn andere
 - [DNS-Anbieter](#dns-anbieter)
 - [DMARC-Postfach](#dmarc-postfach)
 - [Testnachricht](#testnachricht)
 - [Alarme aufs Handy](#alarme-aufs-handy)
 
-Nötig ist nur Mailcow. Alles andere nimmst du dazu, wann du willst.
+Nötig ist nur der Mailserver. Alles andere nimmst du dazu, wann du willst.
 
-## Mailcow
+## Mailserver
+
+Unter **Einstellungen › Mailserver** wählst du, was bei dir läuft. Wechselst du später, bleiben alle bisherigen Nachrichten erhalten.
+
+### Mailcow
 
 1. Öffne in Mailcow **System › Konfiguration › Zugang › Administratoren** und klapp den Bereich zur API auf.
 2. Leg einen API-Key an:
@@ -23,17 +27,68 @@ Nötig ist nur Mailcow. Alles andere nimmst du dazu, wann du willst.
    | Lese-Schreib-Zugriff | Dazu Postfächer, Aliasse und [Versandwege](dns-und-versand.md#versandwege) bearbeiten, DKIM und MTA-STS einrichten, die Warteschlange steuern, Quarantäne freigeben, Sperren aufheben |
 
 3. Trag bei den erlaubten IP-Adressen den Server ein, auf dem Relais läuft. Stimmt die Adresse nicht, nennt dir der Verbindungstest die richtige.
-4. Trag in Relais unter **Einstellungen › Mailcow** die Adresse deiner Oberfläche und den Key ein.
+4. Trag in Relais die Adresse deiner Oberfläche und den Key ein.
 
 Beim ersten Abruf liest Relais das Protokoll ein, das Mailcow noch vorhält. Standard sind 9.999 Zeilen je Dienst, einstellbar mit `LOG_LINES` in der `mailcow.conf`.
 
 Lehnt Mailcow den Key ab, wartet Relais 15 Minuten bis zum nächsten Versuch. So sperrt dich Fail2ban nicht aus. **Verbindung testen** versucht es sofort.
 
+### Stalwart
+
+Du brauchst Stalwart ab Version 0.16.
+
+1. Melde dich in Stalwart als Administrator an, öffne **Account › Credentials › API Keys** und leg einen Schlüssel an. Statt des Schlüssels gehen auch Benutzer und Passwort eines Administrators.
+2. Trag in Relais die Adresse von Stalwart und den Schlüssel ein. Das Feld für den Benutzer bleibt bei einem Schlüssel leer.
+3. Prüf, ob Stalwart Relais erreicht. Es schickt seine Ereignisse an die öffentliche Adresse von Relais. Laufen beide im selben Docker-Netz, trägst du unter **Adresse von Relais für Stalwart** `http://relais:8095` ein.
+
+Den Webhook für die Ereignisse legt Relais in Stalwart selbst an und hält ihn aktuell. Jedes Ereignis ist mit einem eigenen Schlüssel signiert. Nachrichten von vor der Verbindung kennt Relais nicht, denn Stalwart gibt sie nicht heraus.
+
+Liegen beide in Docker, aber in verschiedenen Netzen, hängst du Relais mit einer `compose.override.yaml` ins Netz von Stalwart:
+
+```yaml
+services:
+  relais:
+    networks: [default, stalwart]
+
+networks:
+  stalwart:
+    external: true
+    name: stalwart_default
+```
+
+Was bei Stalwart anders ist als bei Mailcow, steht unter [DNS, Postfächer und Versandwege](dns-und-versand.md#unterschiede-zwischen-mailcow-und-stalwart).
+
 ## Rspamd
 
-Der Prüfverlauf kommt schon über die Mailcow-API. Mit dem Passwort der Rspamd-Oberfläche kommen Regeln mit Beschreibung, Lernstand und Fehlermeldungen dazu. Du setzt es in Mailcow unter **System › Konfiguration › Zugang › Rspamd UI**.
+Bei Mailcow kommt der Prüfverlauf schon über die API. Mit dem Passwort der Rspamd-Oberfläche kommen Regeln mit Beschreibung, Lernstand und Fehlermeldungen dazu. Du setzt es in Mailcow unter **System › Konfiguration › Zugang › Rspamd UI**.
 
-## Amazon SES
+Stalwart hat einen eigenen Spamfilter. Hast du trotzdem Rspamd davor, trägst du unter **Einstellungen › Rspamd** seine Adresse und das Passwort ein.
+
+## Versanddienste
+
+Verschickt ein Teil deiner E-Mails über einen Dienst wie Brevo, sagt dein Mailserver nur „übergeben“. Was danach passiert, weiß allein der Dienst. Relais holt diese Ergebnisse und führt beide Seiten zu einer Nachricht zusammen. Dazu siehst du Kontingent, Ruf, bestätigte Domains und die Sperrliste.
+
+Unter **Versanddienste › Dienst verbinden** wählst du den Dienst und trägst den Schlüssel ein. Mehrere Konten beim selben Dienst sind möglich.
+
+| Dienst                    | Was du eingibst                                      | Wie Ergebnisse ankommen     | Sperrliste            | Domains          |
+| ------------------------- | ---------------------------------------------------- | --------------------------- | --------------------- | ---------------- |
+| [Amazon SES](#amazon-ses) | Region, Zugangsschlüssel                             | Über Amazon SNS oder SQS    | Ansehen und ändern    | Ansehen, anlegen |
+| Brevo                     | API-Schlüssel, nicht den SMTP-Schlüssel              | Abfrage, Webhook freiwillig | Ansehen und entfernen | Ansehen, anlegen |
+| MailerSend                | API-Token mit vollem Zugriff                         | Abfrage                     | Ansehen und ändern    | Ansehen          |
+| Mailgun                   | Standort, API-Schlüssel                              | Abfrage, Webhook freiwillig | Ansehen und ändern    | Ansehen, anlegen |
+| Mailjet                   | API-Schlüssel und geheimer Schlüssel                 | Webhook                     | Nicht abrufbar        | Ansehen          |
+| Postmark                  | Server-Token, für Domains zusätzlich das Konto-Token | Abfrage, Webhook freiwillig | Ansehen und ändern    | Ansehen          |
+| Resend                    | API-Schlüssel mit „Full access“                      | Abfrage, Webhook freiwillig | Ansehen und ändern    | Ansehen, anlegen |
+| Scaleway TEM              | Projekt-ID, geheimer Schlüssel                       | Abfrage                     | Ansehen und ändern    | Ansehen, anlegen |
+| SendGrid                  | Standort, API-Schlüssel mit vollem Zugriff           | Webhook                     | Ansehen und entfernen | Ansehen          |
+| SMTP2GO                   | Standort, API-Schlüssel                              | Abfrage                     | Ansehen und ändern    | Ansehen, anlegen |
+| SparkPost                 | Standort, API-Schlüssel                              | Abfrage                     | Ansehen und ändern    | Ansehen, anlegen |
+
+**Abfrage** heißt, Relais fragt jede Minute selbst nach. Das geht auch, wenn Relais aus dem Internet nicht erreichbar ist. **Webhook** heißt, der Dienst meldet sich sofort bei Relais. Dafür braucht Relais eine öffentliche Adresse mit HTTPS. Den Webhook richtest du auf der Seite des Dienstes mit einem Klick ein. Relais nimmt Meldungen nur unter einer geheimen Adresse an und prüft die Signatur, wenn der Dienst eine mitschickt.
+
+Fehlt dein Dienst, siehst du weiterhin alles bis zur Übergabe. Wie du einen ergänzt, steht in der [CONTRIBUTING.md](../CONTRIBUTING.md#einen-versanddienst-ergänzen).
+
+### Amazon SES
 
 Leg in AWS IAM einen eigenen Benutzer für Relais an und gib ihm nur diese Rechte:
 
@@ -69,14 +124,10 @@ Damit siehst du Kontingent, Ruf, Domains und Sperrliste. Willst du mehr, ergänz
 | Denselben Schlüssel als [Versandweg](dns-und-versand.md#versandwege) nehmen | `ses:SendRawEmail`                                                  |
 | Rückmeldungen über eine SQS-Warteschlange                                   | `sqs:ReceiveMessage`, `sqs:DeleteMessage` für diese Warteschlange   |
 
-### Was nach der Übergabe an SES passiert
+Ob eine Nachricht nach der Übergabe an SES wirklich ankam, erfährt Relais nur über Ereignisse. Dafür gibt es zwei Wege:
 
-Ob eine Nachricht nach der Übergabe an SES wirklich ankam, erfährt Relais nur über Rückmeldungen. Dafür gibt es zwei Wege:
-
-- **SNS direkt an Relais**, wenn Relais aus dem Internet über HTTPS erreichbar ist. Die Adresse steht in den Einstellungen, das Abo bestätigt Relais selbst. Jede Nachricht prüft es anhand der Signatur von Amazon.
-- **SQS-Warteschlange**, wenn Relais hinter einer Firewall steht.
-
-Verschickt Mailcow über SES, führt Relais beide Seiten zu einer Nachricht zusammen.
+- **Amazon SNS direkt an Relais**, wenn Relais aus dem Internet über HTTPS erreichbar ist. Die Adresse zeigt dir Relais auf der Seite des Dienstes, das Abo bestätigt es selbst. Jede Nachricht prüft es anhand der Signatur von Amazon.
+- **Eine SQS-Warteschlange**, wenn Relais hinter einer Firewall steht.
 
 ## DNS-Anbieter
 
@@ -103,6 +154,8 @@ Liegt eine Domain woanders, prüft Relais sie trotzdem und zeigt dir die Einträ
 ## DMARC-Postfach
 
 Relais kann ein Postfach abrufen, in dem DMARC- und TLS-Berichte, Beschwerden und Fehlermails landen, und wertet sie unter **Berichte** aus. Du richtest es unter **Einstellungen › DMARC-Postfach** ein. Leg dafür am besten ein eigenes Postfach wie `dmarc@example.com` an.
+
+Stalwart wertet Berichte schon selbst aus. Die übernimmt Relais ohne eigenes Postfach.
 
 ## Testnachricht
 

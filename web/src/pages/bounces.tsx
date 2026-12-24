@@ -9,6 +9,7 @@ import { ColumnChart } from '../charts/columns.tsx'
 import { BarList } from '../charts/small.tsx'
 import { download, send, useApi, usePages, useSend } from '../lib/api.ts'
 import { change as changeOf, count, percent, plural, stamp } from '../lib/format.ts'
+import { say, t } from '../lib/i18n.ts'
 import { useFilters, useRange } from '../lib/search.ts'
 import { Button, SearchField, Segments } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
@@ -19,26 +20,26 @@ import { Table, type Column } from '../ui/table.tsx'
 import { KindMark, Stacked, Who, failureInfo, kindTone, providerName } from './parts.tsx'
 
 const KINDS = [
-  { key: 'hard', label: 'Dauerhaft', color: kindTone('hard') },
-  { key: 'soft', label: 'Vorübergehend', color: kindTone('soft') },
-  { key: 'block', label: 'Geblockt', color: kindTone('block') },
+  { key: 'hard', label: t`Dauerhaft`, color: kindTone('hard') },
+  { key: 'soft', label: t`Vorübergehend`, color: kindTone('soft') },
+  { key: 'block', label: t`Geblockt`, color: kindTone('block') },
 ]
 
 const columns: Column<DeliveryItem>[] = [
   {
     key: 'stacked',
-    title: 'Bounce',
+    title: t`Bounce`,
     className: 'md:hidden max-md:pr-0',
     render: (item) => (
-      <Stacked mark={<StatusMark status={item.status} label={false} />} side={stamp(item.at)} note={failureInfo(item.category).title}>
+      <Stacked mark={<StatusMark status={item.status} label={false} />} side={stamp(item.at)} note={say(failureInfo(item.category).title)}>
         {item.rcpt}
       </Stacked>
     ),
   },
-  { key: 'at', title: 'Zeit', className: 'w-[122px] max-md:hidden', cell: 'num text-soft', render: (item) => stamp(item.at) },
+  { key: 'at', title: t`Zeit`, className: 'w-[122px] max-md:hidden', cell: 'num text-soft', render: (item) => stamp(item.at) },
   {
     key: 'rcpt',
-    title: 'An',
+    title: t`An`,
     className: 'max-md:hidden w-[22%]',
     render: (item) => (
       <span className="flex items-center gap-2">
@@ -49,30 +50,30 @@ const columns: Column<DeliveryItem>[] = [
       </span>
     ),
   },
-  { key: 'sender', title: 'Von', className: 'max-lg:hidden w-[17%]', cell: 'text-soft', render: (item) => <Who value={item.sender} /> },
+  { key: 'sender', title: t`Von`, className: 'max-lg:hidden w-[17%]', cell: 'text-soft', render: (item) => <Who value={item.sender} /> },
   {
     key: 'reason',
-    title: 'Grund',
+    title: t`Grund`,
     className: 'max-md:hidden w-[23%]',
-    render: (item) => <span className={cx(item.ackAt !== null && 'text-soft')}>{failureInfo(item.category).title}</span>,
+    render: (item) => <span className={cx(item.ackAt !== null && 'text-soft')}>{say(failureInfo(item.category).title)}</span>,
   },
   {
     key: 'kind',
-    title: 'Art',
+    title: t`Art`,
     className: 'w-[134px] max-md:hidden max-lg:pr-0',
     cell: 'text-soft',
     render: (item) => <KindMark kind={item.kind} />,
   },
   {
     key: 'provider',
-    title: 'Anbieter',
+    title: t`Anbieter`,
     className: 'w-[128px] max-xl:hidden',
     cell: 'text-soft',
     render: (item) => providerName(item.provider),
   },
   {
     key: 'dsn',
-    title: 'Code',
+    title: t`Code`,
     align: 'right',
     className: 'w-[64px] max-lg:hidden',
     cell: 'text-soft',
@@ -105,7 +106,7 @@ function Ranking({
           onPick={(key) => setFilters({ [field]: search[field] === key ? '' : key }, { replace: true })}
           items={rows
             .slice(0, 5)
-            .map((row) => ({ key: row.key, label: name ? name(row.key) : row.key || 'Leerer Absender', value: row.count }))}
+            .map((row) => ({ key: row.key, label: name ? name(row.key) : row.key || t`Leerer Absender`, value: row.count }))}
         />
       )}
     </Section>
@@ -116,13 +117,13 @@ function Cause({ category }: { category: string }) {
   const info = failureInfo(category)
   return (
     <div className="max-w-prose">
-      <h3 className="text-lg font-medium">{info.title}</h3>
-      <p className="mt-1 text-soft">{info.cause}</p>
+      <h3 className="text-lg font-medium">{say(info.title)}</h3>
+      <p className="mt-1 text-soft">{say(info.cause)}</p>
       <ul className="mt-4 grid gap-1.5">
         {info.advice.map((line) => (
-          <li key={line} className="grid grid-cols-[12px_1fr] gap-2">
+          <li key={say(line)} className="grid grid-cols-[12px_1fr] gap-2">
             <span aria-hidden="true" className="mt-2.5 h-px w-2 bg-soft" />
-            {line}
+            {say(line)}
           </li>
         ))}
       </ul>
@@ -147,51 +148,45 @@ function Summary({ data }: { data: BounceSummary }) {
     <>
       <Figures className="pb-10">
         <Figure
-          label="Bounces"
+          label={t`Bounces`}
           value={count(totals.bounced)}
-          note={difference ? `${difference} zum Zeitraum davor` : `${count(previous.bounced)} im Zeitraum davor`}
+          note={difference ? t`${difference} zum Zeitraum davor` : t`${count(previous.bounced)} im Zeitraum davor`}
         />
         <Figure
-          label="Bounce-Rate"
+          label={t`Bounce-Rate`}
           value={percent(rate)}
           tone={rate === null ? undefined : rate >= 0.05 ? 'fail' : rate >= 0.02 ? 'wait' : undefined}
-          note="Gut ist unter 2 %"
+          note={t`Gut ist unter 2 %`}
         />
-        <Figure label="Geblockt" value={count(blocked)} tone={blocked > 0 ? 'fail' : undefined} note="Hier liegt es am Absender" />
-        <Figure label="Noch offen" value={count(open)} note="Nicht als erledigt markiert" />
+        <Figure label={t`Geblockt`} value={count(blocked)} tone={blocked > 0 ? 'fail' : undefined} note={t`Hier liegt es am Absender`} />
+        <Figure label={t`Noch offen`} value={count(open)} note={t`Nicht als erledigt markiert`} />
         <Figure
-          label="Beschwerden"
+          label={t`Beschwerden`}
           value={count(data.complaints)}
           tone={data.complaints > 0 ? 'fail' : undefined}
-          note="Als Spam gemeldet"
+          note={t`Als Spam gemeldet`}
         />
       </Figures>
 
       <Columns>
-        <Section title="Verlauf">
-          <ColumnChart points={data.series} bounds={data.range} series={KINDS} label="Bounces im Zeitverlauf" height={220} />
+        <Section title={t`Verlauf`}>
+          <ColumnChart points={data.series} bounds={data.range} series={KINDS} label={t`Bounces im Zeitverlauf`} height={220} />
         </Section>
         <Section
-          title="Gründe"
-          actions={
-            picked && (
-              <Button look="quiet" onClick={() => setFilters({ category: '' }, { replace: true })}>
-                Alle zeigen
-              </Button>
-            )
-          }
+          title={t`Gründe`}
+          actions={picked && <Button look="quiet" onClick={() => setFilters({ category: '' }, { replace: true })}>{t`Alle zeigen`}</Button>}
         >
           {data.categories.length === 0 ? (
-            <Empty title="Keine Bounces">In diesem Zeitraum kam alles an.</Empty>
+            <Empty title={t`Keine Bounces`}>{t`In diesem Zeitraum kam alles an.`}</Empty>
           ) : (
-            <div className="grid gap-x-10 gap-y-6 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+            <div className="grid grid-cols-1 gap-x-10 gap-y-6 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
               <BarList
-                label="Gründe"
+                label={t`Gründe`}
                 active={picked ?? null}
                 onPick={(category) => setFilters({ category: picked === category ? '' : category }, { replace: true })}
                 items={data.categories
                   .slice(0, 9)
-                  .map((row) => ({ key: row.key, label: failureInfo(row.key).title, value: row.count, tone: TONES.fail }))}
+                  .map((row) => ({ key: row.key, label: say(failureInfo(row.key).title), value: row.count, tone: TONES.fail }))}
               />
               <Cause category={picked ?? data.categories[0]!.key} />
             </div>
@@ -199,10 +194,15 @@ function Summary({ data }: { data: BounceSummary }) {
         </Section>
       </Columns>
 
-      <div className="grid gap-x-12 lg:grid-cols-3">
-        <Ranking title="Anbieter" rows={data.providers} name={providerName} field="provider" empty="Keine" />
-        <Ranking title="Absender" rows={data.senders} field="q" empty="Keine" />
-        <Ranking title="Wiederholt betroffene Empfänger" rows={data.recipients} field="q" empty="Keine Adresse ist mehrfach gescheitert." />
+      <div className="grid grid-cols-1 gap-x-12 lg:grid-cols-3">
+        <Ranking title={t`Anbieter|mehrere`} rows={data.providers} name={providerName} field="provider" empty={t`Keine`} />
+        <Ranking title={t`Absender|mehrere`} rows={data.senders} field="q" empty={t`Keine`} />
+        <Ranking
+          title={t`Wiederholt betroffene Empfänger`}
+          rows={data.recipients}
+          field="q"
+          empty={t`Keine Adresse ist mehrfach gescheitert.`}
+        />
       </div>
     </>
   )
@@ -229,32 +229,36 @@ function List() {
     ack.mutateAsync(input).then(
       ({ changes }) => {
         setIds(new Set())
-        notify(input.done ? `${plural(changes, 'Bounce', 'Bounces')} erledigt` : `${plural(changes, 'Bounce', 'Bounces')} wieder offen`)
+        notify(
+          input.done
+            ? plural(changes, t`Bounce erledigt`, t`Bounces erledigt`)
+            : plural(changes, t`Bounce wieder offen`, t`Bounces wieder offen`),
+        )
       },
       (error: Error) => complain(error),
     )
 
   return (
-    <Section title="Alle Bounces" note={list.total === null ? undefined : count(list.total)}>
+    <Section title={t`Alle Bounces`} note={list.total === null ? undefined : count(list.total)}>
       <div className="mb-5 flex flex-wrap items-center gap-2">
         <SearchField
           value={q ?? ''}
           onChange={(value) => setFilters({ q: value }, { replace: true })}
-          placeholder="Adresse, Betreff oder Serverantwort"
+          placeholder={t`Adresse, Betreff oder Serverantwort`}
           className="w-full sm:w-[300px]"
         />
         <Segments
-          label="Bearbeitungsstand"
+          label={t`Bearbeitungsstand`}
           value={open ? 'open' : 'all'}
           onChange={(value) => setFilters({ open: value === 'open' ? '1' : '' }, { replace: true })}
           options={[
-            { value: 'all', label: 'Alle' },
-            { value: 'open', label: 'Offen' },
+            { value: 'all', label: t`Alle` },
+            { value: 'open', label: t`Offen` },
           ]}
         />
         {category && (
           <Button onClick={() => setFilters({ category: '' }, { replace: true })}>
-            {failureInfo(category).title}
+            {say(failureInfo(category).title)}
             <X size={14} />
           </Button>
         )}
@@ -279,20 +283,18 @@ function List() {
               await download('deliveries.csv', params, 'bounces.csv').catch(complain)
               setSaving(false)
             }}
-          >
-            CSV
-          </Button>
+          >{t`CSV`}</Button>
           {admin &&
             (chosen.length > 0 ? (
               <Button look="solid" busy={ack.isPending} onClick={() => void finish({ ids: chosen.map((item) => item.id), done: !reopen })}>
-                {reopen ? `${chosen.length} wieder öffnen` : `${chosen.length} als erledigt markieren`}
+                {reopen ? t`${chosen.length} wieder öffnen` : t`${chosen.length} als erledigt markieren`}
               </Button>
             ) : (
               <Confirm
-                trigger={<Button>Alle erledigen</Button>}
-                title="Alle Bounces als erledigt markieren?"
-                text="Das betrifft alle offenen Bounces, auch die aus anderen Zeiträumen. Die Einträge bleiben erhalten."
-                action="Alle erledigen"
+                trigger={<Button>{t`Alle erledigen`}</Button>}
+                title={t`Alle Bounces als erledigt markieren?`}
+                text={t`Das betrifft alle offenen Bounces, auch die aus anderen Zeiträumen. Die Einträge bleiben erhalten.`}
+                action={t`Alle erledigen`}
                 onConfirm={() => finish({ all: true, done: true })}
               />
             ))}
@@ -301,15 +303,15 @@ function List() {
       {list.isPending ? (
         <Loading />
       ) : list.items.length === 0 ? (
-        <Empty title={open && !filtered ? 'Alles erledigt' : filtered ? 'Kein Bounce passt zu diesen Filtern' : 'Keine Bounces'}>
-          {filtered ? 'Entferne einen Filter oder wähle einen längeren Zeitraum.' : 'Neue Bounces erscheinen hier sofort.'}
+        <Empty title={open && !filtered ? t`Alles erledigt` : filtered ? t`Kein Bounce passt zu diesen Filtern` : t`Keine Bounces`}>
+          {filtered ? t`Entferne einen Filter oder wähle einen längeren Zeitraum.` : t`Neue Bounces erscheinen hier sofort.`}
         </Empty>
       ) : (
         <>
           <Table
             fixed
             dense
-            label="Bounces"
+            label={t`Bounces`}
             rows={list.items}
             columns={columns}
             id={(item) => String(item.id)}
@@ -317,9 +319,7 @@ function List() {
             {...(admin ? { selection: { ids, onChange: setIds } } : {})}
           />
           {list.hasNextPage && (
-            <Button className="mt-6" busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
-              Weitere laden
-            </Button>
+            <Button className="mt-6" busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>{t`Weitere laden`}</Button>
           )}
         </>
       )}
@@ -331,7 +331,7 @@ export function Bounces() {
   const range = useRange()
   const summary = useApi<BounceSummary>('bounces/summary', { range })
   return (
-    <Page title="Bounces" actions={<RangePicker />}>
+    <Page title={t`Bounces`} actions={<RangePicker />}>
       <Loaded query={summary}>{(data) => <Summary data={data} />}</Loaded>
       <List />
     </Page>

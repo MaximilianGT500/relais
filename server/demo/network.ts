@@ -24,6 +24,7 @@ export class DemoNetwork implements NetworkTools {
     add('PTR', four, HOSTNAME)
     add('PTR', six, HOSTNAME)
     add('TXT', 'amazonses.com', 'v=spf1 ip4:192.0.2.192/27 ip4:198.51.100.128/27 -all')
+    add('TXT', '_spf.tem.scaleway.com', 'v=spf1 ip4:192.0.2.224/28 -all')
     add('TXT', '_spf.shopdienst.example', 'v=spf1 ip4:192.0.2.80/28 -all')
     add('A', 'feedback-smtp.eu-central-1.amazonses.com', '192.0.2.201')
     add('TXT', '*.dkim.amazonses.com', `p=${senderKey}`)

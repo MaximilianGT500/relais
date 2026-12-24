@@ -17,6 +17,7 @@ import {
 import { ZoneStore } from '../server/demo/dns.ts'
 import { openDnsClient } from '../server/dns/providers/index.ts'
 import { FAKES, serveFake } from './fakes/dns.ts'
+import { german } from './helpers.ts'
 
 const HOST = 'mail.example.com'
 const dkim = (bits: number) =>
@@ -55,14 +56,14 @@ test('lange Texte werden bei 255 Byte geteilt und wieder zusammengesetzt', () =>
 test('ungültige Einträge werden mit einem Hinweis abgelehnt', () => {
   const zone = 'example.com'
   assert.equal(checkRecord('A', 'mail.example.com', '203.0.113.25', zone), null)
-  assert.match(checkRecord('A', 'mail.example.com', '203.0.113.300', zone)!, /IPv4/)
-  assert.match(checkRecord('MX', zone, '10 203.0.113.25', zone)!, /Hostname/)
-  assert.match(checkRecord('CNAME', zone, HOST, zone)!, /Hauptdomain/)
-  assert.match(checkRecord('TXT', 'example.net', 'x', zone)!, /gehört nicht/)
-  assert.match(checkRecord('SOA', zone, 'x', zone)!, /nicht ändern/)
+  assert.match(german(checkRecord('A', 'mail.example.com', '203.0.113.300', zone)), /IPv4/)
+  assert.match(german(checkRecord('MX', zone, '10 203.0.113.25', zone)), /Hostname/)
+  assert.match(german(checkRecord('CNAME', zone, HOST, zone)), /Hauptdomain/)
+  assert.match(german(checkRecord('TXT', 'example.net', 'x', zone)), /gehört nicht/)
+  assert.match(german(checkRecord('SOA', zone, 'x', zone)), /nicht ändern/)
   assert.equal(checkRecord('A', '*.dev.example.com', '203.0.113.25', zone), null)
   assert.equal(checkRecord('CAA', zone, '0 issue "letsencrypt.org"', zone), null)
-  assert.match(checkRecord('CNAME', 'a b.example.com', HOST, zone)!, /unerlaubte Zeichen/)
+  assert.match(german(checkRecord('CNAME', 'a b.example.com', HOST, zone)), /unerlaubte Zeichen/)
 })
 
 test('ein Plan ersetzt nur, was gemeint ist', () => {
@@ -112,7 +113,7 @@ async function open(t: TestContext, provider: DnsProviderId, seeds: Parameters<Z
 }
 
 for (const provider of Object.keys(FAKES) as DnsProviderId[]) {
-  test(`${DNS_PROVIDERS[provider].title}: Zone lesen, ändern und wieder lesen`, async (t) => {
+  await test(`${DNS_PROVIDERS[provider].title}: Zone lesen, ändern und wieder lesen`, async (t) => {
     const long = dkim(2048)
     const longer = dkim(4096)
     const { store, client, stranger } = await open(t, provider, [

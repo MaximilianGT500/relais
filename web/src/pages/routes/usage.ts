@@ -1,5 +1,6 @@
 import type { RouteEntry } from '@shared/views.ts'
-import { plural } from '../../lib/format.ts'
+import { list, plural } from '../../lib/format.ts'
+import { t } from '../../lib/i18n.ts'
 
 export function usage(route: RouteEntry): string {
   const parts = [
@@ -7,8 +8,8 @@ export function usage(route: RouteEntry): string {
     route.mailboxes.length > 0
       ? route.mailboxes.length <= 2
         ? route.mailboxes.join(', ')
-        : plural(route.mailboxes.length, 'Postfach', 'Postfächer')
+        : plural(route.mailboxes.length, t`Postfach`, t`Postfächer`)
       : null,
-  ].filter(Boolean)
-  return parts.length > 0 ? `Für ${parts.join(' und ')}` : 'Noch niemandem zugeordnet'
+  ].filter((part) => part !== null)
+  return parts.length > 0 ? t`Für ${list(parts)}` : t`Noch niemandem zugeordnet`
 }

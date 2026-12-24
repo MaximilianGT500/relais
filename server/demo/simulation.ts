@@ -1,5 +1,7 @@
 import type { HistoryRow } from '../ingest/rspamd.ts'
-import type { SesEvent } from '../ingest/ses.ts'
+import type { ServiceType } from '../../shared/services.ts'
+import { refOf, type ServiceEvent } from '../services/driver.ts'
+import { eventsOf, type SesEvent } from '../services/ses.ts'
 import type { RawLog } from '../parsers/postfix.ts'
 import { Dice } from './random.ts'
 import {
@@ -23,7 +25,7 @@ export interface Output {
   dovecot: RawLog[]
   netfilter: RawLog[]
   scans: HistoryRow[]
-  ses: SesEvent[]
+  services: Partial<Record<ServiceType, ServiceEvent[]>>
 }
 
 interface Waiting {
@@ -214,8 +216,10 @@ export function activity(at: number): number {
 
 export interface DemoRelay {
   host: string
-  ses: boolean
+  service: ServiceType | null
 }
+
+const emptyOutput = (): Output => ({ postfix: [], dovecot: [], netfilter: [], scans: [], services: {} })
 
 export class Simulation {
   readonly dice: Dice
@@ -224,7 +228,7 @@ export class Simulation {
   #now: number
   #future: { at: number; run: (at: number) => void }[] = []
   #waiting: Waiting[] = []
-  #out: Output = { postfix: [], dovecot: [], netfilter: [], scans: [], ses: [] }
+  #out: Output = emptyOutput()
   #quarantine: QuarantineEntry[] = []
   #quarantineId = 4100
   #blockFrom = Number.POSITIVE_INFINITY
@@ -245,7 +249,7 @@ export class Simulation {
   }
 
   advance(to: number): Output {
-    this.#out = { postfix: [], dovecot: [], netfilter: [], scans: [], ses: [] }
+    this.#out = emptyOutput()
     while (this.#now < to) {
       const span = Math.min(MINUTE, to - this.#now)
       this.#minute(this.#now, span)
@@ -329,6 +333,7 @@ export class Simulation {
     }
     times(360, (moment) => this.#outbound(moment))
     times(150, (moment) => this.#appMail(moment))
+    times(85, (moment) => this.#accountMail(moment))
     times(430, (moment) => this.#inbound(moment))
     steady(70, (moment) => this.#junk(moment))
     steady(150, (moment) => this.#spamReject(moment))
@@ -468,21 +473,28 @@ export class Simulation {
     let open = 0
     const relay = this.relays.get(box.address)
     for (const { remote, rcpt } of targets) {
-      if (relay) this.#relayed(at + 400, qid, box.address, rcpt, subject, remote, relay)
+      if (relay) this.#relayed(at + 400, { qid, mid, sender: box.address, rcpt, subject }, remote, relay)
       else if (!this.#deliver(at + 340, qid, box.address, rcpt, remote, size, at)) open++
     }
     if (open === 0) this.#log(at + 4200, 'postfix/qmgr', `${qid}: removed`)
   }
 
-  #relayed(at: number, qid: string, sender: string, rcpt: string, subject: string, remote: Remote, relay: DemoRelay) {
+  #relayed(
+    at: number,
+    { qid, mid, sender, rcpt, subject }: { qid: string; mid: string; sender: string; rcpt: string; subject: string },
+    remote: Remote,
+    { host, service }: DemoRelay,
+  ) {
     const total = this.dice.between(0.4, 0.9)
-    const id = relay.ses ? this.#sesId() : this.dice.hex(24)
+    const id = service === 'ses' ? this.#sesId() : service === 'brevo' ? this.#brevoId(at) : this.dice.hex(24)
+    const reply = service === 'ses' ? `250 Ok ${id}` : `250 2.0.0 OK: queued as ${service === 'brevo' ? `<${id}>` : id}`
     this.#log(
       at + total * 1000,
       'postfix/smtp',
-      `${qid}: to=<${rcpt}>, relay=${relay.host}[192.0.2.${relay.ses ? 200 : 210}]:587, delay=${total.toFixed(2)}, delays=0.21/0.01/0.2/${(total - 0.42).toFixed(2)}, dsn=2.0.0, status=sent (${relay.ses ? `250 Ok ${id}` : `250 2.0.0 OK: queued as ${id}`})`,
+      `${qid}: to=<${rcpt}>, relay=${host}[192.0.2.${service === 'ses' ? 200 : 210}]:587, delay=${total.toFixed(2)}, delays=0.21/0.01/0.2/${(total - 0.42).toFixed(2)}, dsn=2.0.0, status=sent (${reply})`,
     )
-    if (relay.ses) this.#sesOutcome(at + 1100, id, sender, rcpt, subject, remote, 0.24)
+    if (service === 'ses') this.#sesOutcome(at + 1100, id, sender, rcpt, subject, remote, 0.24)
+    if (service === 'brevo') this.#outcome('brevo', at + 1100, { id, mid, sender, rcpt, subject }, remote, 0.52)
   }
 
   #internal(at: number, sender: string, subject: string, size: number, mid: string, ip: string) {
@@ -635,6 +647,55 @@ export class Simulation {
     if (!this.#waiting.some((item) => item.qid === entry.qid)) this.#log(at, 'postfix/qmgr', `${entry.qid}: removed`)
   }
 
+  #brevoId(at: number): string {
+    const stamp = new Date(at).toISOString().replace(/\D/g, '').slice(0, 12)
+    return `${stamp}.${this.dice.int(10_000_000_000, 99_999_999_999)}@smtp-relay.mailin.fr`
+  }
+
+  #emit(type: ServiceType, events: ServiceEvent[]) {
+    ;(this.#out.services[type] ??= []).push(...events)
+  }
+
+  #outcome(
+    type: ServiceType,
+    at: number,
+    mail: { id: string; mid: string; sender: string; rcpt: string; subject: string },
+    remote: Remote,
+    openRate: number,
+  ) {
+    const common = {
+      remoteId: mail.id,
+      messageId: mail.mid,
+      rcpt: mail.rcpt,
+      sentAt: Math.round(at),
+      sender: mail.sender,
+      from: mail.sender,
+      subject: mail.subject,
+    }
+    const send = (moment: number, kind: ServiceEvent['kind'], extra: Partial<ServiceEvent> = {}) =>
+      this.#later(moment, () =>
+        this.#emit(type, [{ ...common, kind, at: Math.round(moment), ref: refOf(mail.id, kind, mail.rcpt, moment), ...extra }]),
+      )
+    send(at + 200, 'sent')
+    const moment = at + this.dice.between(700, 4200)
+    if (this.dice.chance(0.016)) {
+      const full = this.dice.chance(0.3)
+      const failure = full
+        ? FAILURES.find((item) => item.key === 'full')!
+        : (FAILURES.find((item) => item.key.startsWith('unknown') && item.only?.includes(remote.provider)) ?? FAILURES[3]!)
+      const reply = failure
+        .text(mail.rcpt, remote)
+        .replace(/^host \S+ said: /, '')
+        .replace(/ \(in reply to .*$/, '')
+      return send(moment, 'bounced', { reply, dsn: failure.dsn, failure: full ? 'soft' : 'hard' })
+    }
+    send(moment, 'delivered', { reply: this.#accepted(remote), relay: remote.relay, ip: remote.ip })
+    if (!this.dice.chance(openRate)) return
+    const opened = moment + this.dice.between(0.5, 240) * MINUTE
+    send(opened, 'opened')
+    if (this.dice.chance(0.2)) send(opened + this.dice.between(5, 90) * 1000, 'clicked', { note: 'https://mia-studio.example/rechnung' })
+  }
+
   #sesId(): string {
     return `0107019${this.dice.hex(9)}-${this.dice.hex(8)}-${this.dice.hex(4)}-${this.dice.hex(4)}-${this.dice.hex(4)}-${this.dice.hex(12)}-000000`
   }
@@ -678,6 +739,13 @@ export class Simulation {
     this.#sesOutcome(at + 1500, sesId, sender, rcpt, subject, remote, 0.24)
   }
 
+  #accountMail(at: number) {
+    const remote = this.#remote()
+    const id = [8, 4, 4, 4, 12].map((length) => this.dice.hex(length)).join('-')
+    const mail = { id, mid: `${id}@tem.scaleway.com`, sender: 'konto@emi.example', rcpt: this.#person(remote) }
+    this.#outcome('scaleway', at, { ...mail, subject: this.dice.pick(SUBJECTS.account) }, remote, 0)
+  }
+
   #appMail(at: number) {
     const remote = this.#remote()
     const sender = 'shop@lea-shop.example'
@@ -694,7 +762,8 @@ export class Simulation {
       tags: { 'ses:configuration-set': ['lea-shop'] },
       commonHeaders: { from: [sender], to: [rcpt], subject, messageId: `<${sesId}@eu-central-1.amazonses.com>` },
     }
-    const send = (moment: number, event: Omit<SesEvent, 'mail'>) => this.#later(moment, () => this.#out.ses.push({ ...event, mail }))
+    const send = (moment: number, event: Omit<SesEvent, 'mail'>) =>
+      this.#later(moment, () => this.#emit('ses', eventsOf({ ...event, mail })))
     send(at + 300, { eventType: 'Send' })
     const bounced = this.dice.chance(0.014)
     if (bounced) {

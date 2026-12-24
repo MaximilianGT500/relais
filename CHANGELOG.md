@@ -2,6 +2,51 @@
 
 Alle wichtigen Änderungen an Relais stehen in dieser Datei. Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 2.0.0 (2026-12-24)
+
+Relais versteht jetzt auch Stalwart, bindet elf Versanddienste an, speichert auf Wunsch in PostgreSQL und spricht sechs Sprachen.
+
+### Neu
+
+- **Stalwart** als Mailserver, ab Version 0.16: Relais bekommt jedes Ereignis sofort über einen Webhook, den es selbst einrichtet. Postfächer, Aliasse, Versandwege, Warteschlange und Sperren bearbeitest du wie bei Mailcow. [Die Unterschiede](docs/dns-und-versand.md#unterschiede-zwischen-mailcow-und-stalwart)
+- **Elf Versanddienste**: Zu Amazon SES kommen Brevo, MailerSend, Mailgun, Mailjet, Postmark, Resend, Scaleway TEM, SendGrid, SMTP2GO und SparkPost. Du siehst Kontingent, Ruf, Domains und Sperrliste, und was nach der Übergabe mit jeder Nachricht passiert. Mehrere Konten beim selben Dienst sind möglich. [So verbindest du sie](docs/verbinden.md#versanddienste)
+- **PostgreSQL** statt SQLite, neben Relais oder auf deinem eigenen Server. `sudo relais database postgres` zieht mit allen Daten um, zurück geht es genauso. [Wann sich das lohnt](docs/betrieb.md#sqlite-oder-postgresql)
+- **Sechs Sprachen**: Deutsch, Englisch, Französisch, Spanisch, Italienisch und Niederländisch, in der Oberfläche, in Alarmen und im Tagesbericht. Jeder Zugang wählt seine eigene
+- **Seite „Empfänger“**: Eine Adresse nachschlagen und sehen, was ankam, was scheiterte und auf welcher Sperrliste sie steht. Als CSV zum Bereinigen von Verteilern
+- **Farbe in den Diagrammen**: Jeder Versandweg und jeder Dienst hat seine eigene, auch im Weg der Nachrichten auf der Übersicht
+- **Alarm**, wenn ein Versanddienst eine Domain nicht mehr als bestätigt führt
+- **Versandwege** mit Vorlagen für Scaleway TEM und SparkPost. Bei sieben Diensten reicht der schon gespeicherte Zugang
+- **Installationsskript und Befehl `relais`** auf Deutsch und Englisch, mit den neuen Optionen `--lang` und `--database`
+- **Anleitungen auf Englisch**, dazu eine englische Vorlage für die `.env`
+
+### Verbessert
+
+- Bei Nachrichten über einen Versanddienst erkennt Relais den Anbieter hinter eigenen Domains, sobald dein Server schon einmal dorthin zugestellt hat
+- Zahlen, Zeiten und Größen stehen in der Schreibweise der gewählten Sprache, auch in CSV-Dateien
+- Sicherungen lassen sich zwischen SQLite und PostgreSQL hin und her spielen
+- Kommt eine Domain, ein Schlüssel oder ein Versanddienst dazu, prüft Relais das DNS gleich und nicht erst nach einer halben Stunde
+- Tabellen und Seitenleiste passen sich kleinen und niedrigen Fenstern an, statt über den Rand zu laufen
+
+### Behoben
+
+- Messwerte wie Auslastung, Erreichbarkeit und Länge der Warteschlange gingen nach 14 Tagen fast vollständig verloren. Sie bleiben jetzt als Stundenmittel erhalten
+- Der Alarm für geänderte DNS-Einträge schlug an, obwohl nur ein weiterer Schlüssel in die Prüfung gekommen war
+
+### Geändert
+
+- **Amazon SES** steht nicht mehr in den Einstellungen, sondern unter **Versanddienste**. Deinen Zugang übernimmt Relais, auch die Adresse für Amazon SNS bleibt dieselbe
+- **Messwerte für Prometheus** heißen anders und haben englische Beschreibungen: `relais_ses_sent_24h` ist jetzt `relais_sending_used`, `relais_ses_quota_24h` ist `relais_sending_quota`, `relais_ses_bounce_ratio` ist `relais_sending_bounce_ratio` und `relais_ses_complaint_ratio` ist `relais_sending_complaint_ratio`. Bei `relais_source_up` beginnen die Quellen des Mailservers mit `server.` statt mit `mailcow.`
+- **Schnittstelle**: Aus `/api/ses` ist `/api/sending` geworden, in Listen steht `via` statt `viaSes`
+- **Sicherungen** haben ein neues Format. Alte lassen sich weiter einspielen, neue nicht in Version 1
+
+### Update
+
+```sh
+sudo relais update
+```
+
+Mit Docker Compose lädst du die neue [`compose.yaml`](compose.yaml), dann `docker compose pull` und `docker compose up -d`. Die Datenbank passt sich beim ersten Start an, bei vielen Nachrichten dauert das eine Weile. Zurück auf Version 1 geht es danach nur mit einer Sicherung von vorher.
+
 ## 1.2.0 (2026-12-23)
 
 Relais lässt sich jetzt mit einem Befehl installieren und kommt als fertiges Image aus der GitHub Container Registry. Dazu gibt es Anleitungen für alles, was du beim Einrichten und im Alltag brauchst.

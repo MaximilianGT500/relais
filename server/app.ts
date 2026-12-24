@@ -4,28 +4,30 @@ import { createApp } from './api/app.ts'
 import { Accounts } from './api/auth.ts'
 import type { Config } from './config.ts'
 import type { Clients, Context } from './context.ts'
-import { Db } from './db/index.ts'
+import { openDb } from './db/open.ts'
 import { Cursors, Gauges, Snapshots } from './db/store.ts'
 import { DnsService } from './dns/service.ts'
 import { registerHousekeeping } from './housekeeping.ts'
 import { Ledger } from './ingest/ledger.ts'
 import { PostfixIngest } from './ingest/postfix.ts'
 import { RspamdIngest } from './ingest/rspamd.ts'
-import { SesIngest } from './ingest/ses.ts'
+import { ServiceIngest } from './ingest/services.ts'
+import { StalwartIngest } from './ingest/stalwart.ts'
 import { Bus } from './lib/bus.ts'
 import { Vault } from './lib/crypto.ts'
+import { setOwnLanguage } from './lib/speech.ts'
+import { ownDomains } from './mail/directory.ts'
+import { openMailServer, SERVER_SNAPSHOTS } from './mail/index.ts'
+import { registerMailServer } from './mail/jobs.ts'
+import { SendingServices } from './services/manager.ts'
 import { SettingsStore } from './settings.ts'
 import { registerChecks } from './sources/jobs-checks.ts'
-import { registerMailcow } from './sources/jobs-mailcow.ts'
 import { registerReports } from './sources/jobs-reports.ts'
 import { registerRspamd } from './sources/jobs-rspamd.ts'
-import { expectsSesEvents, registerSes } from './sources/jobs-ses.ts'
-import { MailcowClient } from './sources/mailcow.ts'
 import { LiveNetwork, type NetworkTools } from './sources/network.ts'
 import { registerRoundtrip } from './sources/roundtrip.ts'
 import { RspamdClient } from './sources/rspamd.ts'
 import { Scheduler } from './sources/scheduler.ts'
-import { SesClients } from './sources/ses.ts'
 
 export interface Relais {
   ctx: Context
@@ -38,22 +40,19 @@ export interface Relais {
 
 export const VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version
 
-export function createRelais(config: Config, options: { network?: NetworkTools } = {}): Relais {
-  const db = new Db(config.databasePath)
+export async function createRelais(config: Config, options: { network?: NetworkTools } = {}): Promise<Relais> {
+  const db = await openDb(config)
   const vault = new Vault(config.secret)
   const bus = new Bus()
-  const settings = new SettingsStore(db, vault, config)
+  const settings = await SettingsStore.open(db, vault, config)
+  setOwnLanguage(settings.get('general').language)
   const ledger = new Ledger(db, bus)
   const keepSubjects = () => settings.get('privacy').keepSubjects
   let network = options.network ?? new LiveNetwork(settings.get('checks').resolvers)
 
   const connect = (): Clients => {
-    const mailcow = new MailcowClient(settings.get('mailcow'))
-    return {
-      mailcow,
-      rspamd: new RspamdClient(settings.get('rspamd'), settings.get('mailcow'), mailcow),
-      ses: new SesClients(settings.get('ses')),
-    }
+    const mail = openMailServer(settings)
+    return { mail, rspamd: new RspamdClient(settings.get('rspamd'), settings.get('mailcow'), mail) }
   }
   let clients = connect()
 
@@ -68,11 +67,16 @@ export function createRelais(config: Config, options: { network?: NetworkTools }
     cursors: new Cursors(db),
     ledger,
     postfix: new PostfixIngest(ledger, {
-      expectSesEvents: () => expectsSesEvents({ settings }),
+      expects: (type) => services.expects(type),
       keepLogs: () => settings.get('privacy').keepLogs,
     }),
     rspamd: new RspamdIngest(ledger, { keepSubjects }),
-    ses: new SesIngest(ledger, { keepSubjects }),
+    stalwart: new StalwartIngest(ledger, {
+      expects: (type) => services.expects(type),
+      isLocal: (domain) => domain !== null && ownDomains(ctx).includes(domain),
+      keepLogs: () => settings.get('privacy').keepLogs,
+    }),
+    sending: new ServiceIngest(ledger, { keepSubjects }),
     scheduler: new Scheduler(bus),
     get network() {
       return network
@@ -80,31 +84,37 @@ export function createRelais(config: Config, options: { network?: NetworkTools }
     get dns() {
       return dns
     },
+    get services() {
+      return services
+    },
     clients: () => clients,
   }
   const dns: DnsService = new DnsService(ctx)
+  const services: SendingServices = new SendingServices(ctx)
 
-  registerMailcow(ctx)
+  registerMailServer(ctx)
   registerRspamd(ctx)
-  registerSes(ctx)
   registerChecks(ctx)
   registerRoundtrip(ctx)
   registerReports(ctx)
   registerHousekeeping(ctx)
   const alerts = new AlertEngine(ctx)
   alerts.register()
-  const accounts = new Accounts(ctx)
+  await Promise.all([ctx.snapshots.load(), ctx.cursors.load(), dns.load(), alerts.install()])
+  await services.load()
+  const accounts = await Accounts.open(ctx)
 
   settings.onChange((group) => {
-    if (group === 'mailcow' || group === 'rspamd' || group === 'ses') {
-      const before = clients
+    if (group === 'general') setOwnLanguage(settings.get('general').language)
+    if (['general', 'mailcow', 'stalwart', 'rspamd'].includes(group)) {
+      const before = clients.mail.kind
       clients = connect()
-      before.ses.close()
+      if (clients.mail.kind !== before) for (const key of SERVER_SNAPSHOTS) void ctx.snapshots.remove(key)
     }
     if (group === 'checks' && !options.network) network = new LiveNetwork(settings.get('checks').resolvers)
-    if (group === 'mailcow') for (const target of ['mailcow', 'rspamd', 'services', 'dns'] as const) ctx.scheduler.refresh(target)
+    if (['general', 'mailcow', 'stalwart'].includes(group))
+      for (const target of ['server', 'rspamd', 'services', 'dns'] as const) ctx.scheduler.refresh(target)
     if (group === 'rspamd') ctx.scheduler.refresh('rspamd')
-    if (group === 'ses') ctx.scheduler.refresh('ses')
     if (group === 'checks') for (const target of ['services', 'dns'] as const) ctx.scheduler.refresh(target)
     if (group === 'roundtrip') ctx.scheduler.refresh('services')
     if (group === 'reports') ctx.scheduler.refresh('reports')
@@ -118,8 +128,8 @@ export function createRelais(config: Config, options: { network?: NetworkTools }
     start: () => ctx.scheduler.start(),
     stop: async () => {
       await ctx.scheduler.stop()
-      clients.ses.close()
-      db.close()
+      services.close()
+      await db.close()
     },
   }
 }

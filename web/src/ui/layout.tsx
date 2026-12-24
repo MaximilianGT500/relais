@@ -1,15 +1,39 @@
 import { Tabs as BaseTabs } from '@base-ui/react/tabs'
+import { Link } from '@tanstack/react-router'
+import { ChevronLeft } from 'lucide-react'
 import { useId, type ReactNode } from 'react'
 import type { Range } from '@shared/types.ts'
+import { count } from '../lib/format.ts'
+import { t } from '../lib/i18n.ts'
 import { RANGES, useFilters, useRange } from '../lib/search.ts'
 import { Button, Select, Spinner } from './controls.tsx'
 import { cx } from './cx.ts'
 
-export function Page({ title, actions, children, intro }: { title: string; actions?: ReactNode; children: ReactNode; intro?: ReactNode }) {
+export function Page({
+  title,
+  actions,
+  children,
+  intro,
+  back,
+}: {
+  title: string
+  actions?: ReactNode
+  children: ReactNode
+  intro?: ReactNode
+  back?: { to: string; label: string }
+}) {
   return (
     <>
       <header className="flex flex-wrap items-center gap-x-4 gap-y-3 pt-6 pb-6 lg:pt-9">
-        <h1 className="mr-auto text-xl font-medium tracking-[-0.015em]">{title}</h1>
+        <div className="mr-auto min-w-0">
+          {back && (
+            <Link to={back.to} className="mb-1.5 flex w-fit items-center gap-1 rounded-sm text-sm text-soft hover:text-ink">
+              <ChevronLeft size={14} className="-ml-1" />
+              {back.label}
+            </Link>
+          )}
+          <h1 className="text-xl font-medium tracking-[-0.015em] break-words">{title}</h1>
+        </div>
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         {intro && (
           <div className="basis-full">
@@ -41,11 +65,11 @@ export function Section({
       {(title || actions) && (
         <div className="mb-4 flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2">
           {title && (
-            <h2 id={id} className="text-base font-medium">
+            <h2 id={id} className="min-w-0 text-base font-medium">
               {title}
             </h2>
           )}
-          {note && <div className="text-sm text-faint">{note}</div>}
+          {note && <div className="min-w-0 text-sm text-faint">{note}</div>}
           {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
         </div>
       )}
@@ -55,7 +79,7 @@ export function Section({
 }
 
 export function Columns({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cx('grid gap-x-12 xl:grid-cols-2', className)}>{children}</div>
+  return <div className={cx('grid grid-cols-1 gap-x-12 xl:grid-cols-2', className)}>{children}</div>
 }
 
 export function RangePicker({ fallback = '24h' }: { fallback?: Range }) {
@@ -63,7 +87,7 @@ export function RangePicker({ fallback = '24h' }: { fallback?: Range }) {
   const [, setFilters] = useFilters()
   return (
     <Select
-      label="Zeitraum"
+      label={t`Zeitraum`}
       value={range}
       options={RANGES}
       onChange={(next) => setFilters({ range: next === fallback ? '' : next })}
@@ -91,7 +115,7 @@ export function Tabs({
             className="flex h-10 items-center gap-2 text-sm whitespace-nowrap text-soft hover:text-ink focus-visible:-outline-offset-2 data-active:text-ink"
           >
             {tab.label}
-            {tab.count ? <span className="num text-faint">{tab.count.toLocaleString('de-DE')}</span> : null}
+            {tab.count ? <span className="num text-faint">{count(tab.count)}</span> : null}
           </BaseTabs.Tab>
         ))}
         <BaseTabs.Indicator className="absolute bottom-0 left-0 h-px w-(--active-tab-width) translate-x-(--active-tab-left) bg-white transition-[translate,width] duration-200 ease-out" />
@@ -114,7 +138,7 @@ export function Loading() {
   return (
     <div className="flex items-center gap-3 py-16 text-sm text-faint" role="status">
       <Spinner />
-      Wird geladen
+      {t`Wird geladen`}
     </div>
   )
 }
@@ -122,13 +146,9 @@ export function Loading() {
 export function Problem({ error, retry }: { error: Error; retry?: () => void }) {
   return (
     <div role="alert" className="max-w-prose py-10">
-      <p className="font-medium text-fail">Die Daten konnten nicht geladen werden.</p>
+      <p className="font-medium text-fail">{t`Die Daten konnten nicht geladen werden.`}</p>
       <p className="mt-1 text-soft">{error.message}</p>
-      {retry && (
-        <Button className="mt-4" onClick={retry}>
-          Erneut laden
-        </Button>
-      )}
+      {retry && <Button className="mt-4" onClick={retry}>{t`Erneut laden`}</Button>}
     </div>
   )
 }

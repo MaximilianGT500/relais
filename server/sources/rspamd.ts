@@ -1,9 +1,12 @@
+import { m } from '../../shared/speech.ts'
 import type { RspamdError, RspamdStat } from '../../shared/types.ts'
 import type { HistoryRow } from '../ingest/rspamd.ts'
 import { http, parseJson } from '../lib/http.ts'
+import { Problem } from '../../shared/problem.ts'
 import type { Settings } from '../settings.ts'
+import { MailcowClient } from '../mail/mailcow.ts'
+import type { MailServer } from '../mail/types.ts'
 import { Gate } from './gate.ts'
-import type { MailcowClient } from './mailcow.ts'
 
 type Json = Record<string, unknown>
 
@@ -60,15 +63,15 @@ export function normalizeActions(body: unknown): RspamdStat['thresholds'] {
 
 export class RspamdClient {
   readonly #settings: Settings['rspamd']
-  readonly #mailcow: MailcowClient
+  readonly #mailcow: MailcowClient | null
   readonly #base: string
   readonly #insecure: boolean
   readonly #gate = new Gate()
 
-  constructor(settings: Settings['rspamd'], mailcowSettings: Settings['mailcow'], mailcow: MailcowClient) {
+  constructor(settings: Settings['rspamd'], mailcowSettings: Settings['mailcow'], mail: MailServer) {
     this.#settings = settings
-    this.#mailcow = mailcow
-    this.#base = settings.url || (mailcowSettings.url ? `${mailcowSettings.url}/rspamd` : '')
+    this.#mailcow = mail instanceof MailcowClient ? mail : null
+    this.#base = settings.url || (this.#mailcow && mailcowSettings.url ? `${mailcowSettings.url}/rspamd` : '')
     this.#insecure = settings.url ? settings.insecure : mailcowSettings.insecure
   }
 
@@ -77,36 +80,37 @@ export class RspamdClient {
   }
 
   get configured() {
-    return this.direct || this.#mailcow.configured
+    return this.direct || (this.#mailcow?.configured ?? false)
   }
 
   retry() {
     this.#gate.retry()
-    if (!this.direct) this.#mailcow.retry()
+    if (!this.direct) this.#mailcow?.retry()
   }
 
   async #call(path: string): Promise<unknown> {
-    if (!this.direct) throw new Error('Rspamd-Passwort fehlt')
+    if (!this.direct) throw new Problem(m`Rspamd-Passwort fehlt`)
     const response = await this.#gate.pass(
       () => http(`${this.#base}/${path}`, { headers: { password: this.#settings.password }, insecure: this.#insecure, timeout: 20_000 }),
-      ({ status }) => (status === 401 || status === 403 ? 'Rspamd lehnt das Passwort ab' : null),
+      ({ status }) => (status === 401 || status === 403 ? m`Rspamd lehnt das Passwort ab` : null),
     )
-    if (response.status >= 400) throw new Error(`Rspamd antwortet mit HTTP ${response.status}`)
+    if (response.status >= 400) throw new Problem(m`Rspamd antwortet mit HTTP ${response.status}`)
     const body = parseJson<unknown>(response.text)
-    if (body === null) throw new Error('Unter dieser Adresse antwortet kein Rspamd-Controller')
+    if (body === null) throw new Problem(m`Unter dieser Adresse antwortet kein Rspamd-Controller`)
     return body
   }
 
   async history(count: number): Promise<HistoryRow[]> {
-    if (!this.direct) return (await this.#mailcow.logs('rspamd-history', count)) as unknown as HistoryRow[]
+    if (!this.direct && this.#mailcow) return (await this.#mailcow.logs('rspamd-history', count)) as unknown as HistoryRow[]
     const body = (await this.#call(`history?from=0&to=${count}`)) as { rows?: HistoryRow[] } | HistoryRow[]
     return Array.isArray(body) ? body : (body.rows ?? [])
   }
 
   async stat(): Promise<RspamdStat> {
-    const [stat, actions] = this.direct
-      ? await Promise.all([this.#call('stat'), this.#call('actions').catch(() => null)])
-      : await Promise.all([this.#mailcow.rspamdStat(), this.#mailcow.rspamdActions().catch(() => null)])
+    const [stat, actions] =
+      this.direct || !this.#mailcow
+        ? await Promise.all([this.#call('stat'), this.#call('actions').catch(() => null)])
+        : await Promise.all([this.#mailcow.rspamdStat(), this.#mailcow.rspamdActions().catch(() => null)])
     return normalizeStat(stat as Json, normalizeActions(actions))
   }
 

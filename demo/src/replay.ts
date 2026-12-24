@@ -1,10 +1,23 @@
-import type { DeliveryItem, IncidentItem, QueueItem, RuleItem, SessionInfo } from '@shared/types.ts'
-import type { Badges, IncidentOverview, QuarantineOverview, QueueOverview, SesOverview, SettingsOverview } from '@shared/views.ts'
+import { Problem, textOf } from '@shared/problem.ts'
+import { m, type Text } from '@shared/speech.ts'
+import type { DeliveryItem, IncidentItem, QueueItem, RuleItem, ServiceSuppressed, SessionInfo } from '@shared/types.ts'
+import type {
+  Badges,
+  IncidentOverview,
+  QuarantineOverview,
+  QueueOverview,
+  RecipientBlock,
+  RecipientDetail,
+  RecipientItem,
+  RecipientOverview,
+  SettingsOverview,
+} from '@shared/views.ts'
+import { failure } from '../../server/api/common.ts'
 import { boundsOf, isRange } from '../../server/stats.ts'
 import { backend, isLive } from './backend.ts'
 import * as data from './data.ts'
 
-const NOTE = 'Das ist nur eine Demo, hier wird nichts gespeichert.'
+const NOTE = m`Das ist nur eine Demo, hier wird nichts gespeichert.`
 const ME = 'Demo'
 
 const acked = new Map<number, number | null>()
@@ -14,11 +27,11 @@ const gone = new Set<string>()
 const held = new Map<string, string>()
 const dropped = new Set<number>()
 
-class Refusal extends Error {
+class Refusal extends Problem {
   readonly status: number
 
-  constructor(status: number, message: string) {
-    super(message)
+  constructor(status: number, text: Text) {
+    super(text)
     this.status = status
   }
 }
@@ -68,7 +81,8 @@ async function listDeliveries(query: URLSearchParams) {
       (!query.get('provider') || item.provider === query.get('provider')) &&
       (!query.get('category') || item.category === query.get('category')) &&
       (!query.get('kind') || item.kind === query.get('kind')) &&
-      (!query.get('via') || item.viaSes === (query.get('via') === 'ses')) &&
+      (!query.get('via') || (item.via ?? 'direct') === query.get('via')) &&
+      (!query.get('rcpt') || item.rcpt.toLowerCase() === query.get('rcpt')) &&
       (query.get('open') !== '1' || item.ackAt === null) &&
       (query.get('complaint') !== '1' || item.complaintAt !== null) &&
       (!q || contains(q, item.rcpt, item.origTo, item.sender, item.user, item.subject, item.response)),
@@ -76,11 +90,66 @@ async function listDeliveries(query: URLSearchParams) {
   const plain =
     !status?.length &&
     !q &&
-    ['provider', 'category', 'kind', 'via', 'open', 'complaint'].every((key) => !query.get(key)) &&
+    ['provider', 'category', 'kind', 'via', 'rcpt', 'open', 'complaint'].every((key) => !query.get(key)) &&
     (direction?.length ?? 4) === 4
   const { items, next, paged } = cut(found, query, 100)
   const recorded = totals[query.get('range') ?? '24h'] ?? 0
   return { items, next, total: paged ? null : plain ? Math.max(found.length, recorded) : found.length }
+}
+
+async function blocks(): Promise<Map<string, RecipientBlock[]>> {
+  const { services, snapshots } = (await backend()).ctx
+  const found = new Map<string, RecipientBlock[]>()
+  for (const { id, type, name, driver } of services.active())
+    for (const entry of snapshots.data<ServiceSuppressed[]>(services.key(id, 'suppressed')) ?? [])
+      found.set(entry.address, [
+        ...(found.get(entry.address) ?? []),
+        { service: id, type, name, entry, removable: driver.unsuppress !== undefined },
+      ])
+  return found
+}
+
+function summarize(address: string, items: DeliveryItem[], own: RecipientBlock[] = []): RecipientItem {
+  const [last] = items
+  return {
+    address,
+    provider: last?.provider ?? null,
+    status: last?.status ?? null,
+    category: (last?.category ?? null) as RecipientItem['category'],
+    kind: last?.kind ?? null,
+    delivered: items.filter((item) => item.status === 'delivered' || item.status === 'relayed').length,
+    failed: items.filter(isFailure).length,
+    at: last?.at ?? null,
+    blocks: own,
+  }
+}
+
+async function listRecipients(query: URLSearchParams): Promise<RecipientOverview> {
+  const [reply, blocked] = await Promise.all([recorded('recipients', query) as Promise<RecipientOverview>, blocks()])
+  const totals = { ...reply.totals, blocked: blocked.size }
+  const q = query.get('q')?.trim().toLowerCase()
+  if (!q) return { ...reply, totals, items: reply.items.map((item) => ({ ...item, blocks: blocked.get(item.address) ?? [] })) }
+  const from = since(query)
+  const rows = (await visible()).filter((item) => item.at >= from && isOutbound(item) && item.rcpt.includes(q))
+  const items = [...Map.groupBy(rows, (item) => item.rcpt)].map(([address, own]) => summarize(address, own, blocked.get(address)))
+  const known = new Set(items.map((item) => item.address))
+  for (const [address, own] of blocked) if (!known.has(address) && address.includes(q)) items.push(summarize(address, [], own))
+  items.sort((a, b) => b.failed - a.failed || (b.at ?? 0) - (a.at ?? 0))
+  return { ...reply, totals, items: items.slice(0, 200), more: items.length > 200 }
+}
+
+async function recipient(address: string): Promise<RecipientDetail> {
+  const [rows, blocked] = await Promise.all([visible(), blocks()])
+  const items = rows.filter((item) => isOutbound(item) && item.rcpt === address)
+  return {
+    address,
+    provider: items[0]?.provider ?? null,
+    firstAt: items.length > 0 ? Math.min(...items.map((item) => item.firstAt)) : null,
+    deliveredAt: items.find((item) => item.status === 'delivered')?.at ?? null,
+    counts: Object.fromEntries([...Map.groupBy(items, (item) => item.status)].map(([status, own]) => [status, own.length])),
+    items: items.slice(0, 30),
+    blocks: blocked.get(address) ?? [],
+  }
 }
 
 async function listScans(query: URLSearchParams) {
@@ -125,9 +194,9 @@ async function recorded(path: string, query: URLSearchParams): Promise<unknown> 
   const { replies, shared } = await data.snapshot()
   const range = query.get('range')
   const domain = query.get('domain')
-  const params = [domain ? `domain=${domain}` : '', range ? `range=${range}` : ''].filter(Boolean).join('&')
+  const params = [domain && `domain=${domain}`, range && `range=${range}`].filter(Boolean).join('&')
   const reply = replies[params ? `${path}?${params}` : path]
-  if (reply === undefined) throw new Refusal(404, 'Diese Auswahl ist in der Demo nicht enthalten.')
+  if (reply === undefined) throw new Refusal(404, m`Diese Auswahl ist in der Demo nicht enthalten.`)
   return shared[path] ? { ...shared[path], ...(reply as object) } : reply
 }
 
@@ -183,7 +252,7 @@ async function read(path: string, query: URLSearchParams): Promise<unknown> {
   const [head, id] = path.split('/')
   if (head === 'messages' && id) {
     const found = await data.message(Number(id))
-    if (!found) throw new Refusal(404, 'Die Demo enthält Einzelheiten nur zu neueren Nachrichten und zu allen Bounces.')
+    if (!found) throw new Refusal(404, m`Die Demo enthält Einzelheiten nur zu neueren Nachrichten und zu allen Bounces.`)
     return { ...found, deliveries: found.deliveries.map((delivery) => ({ ...delivery, ...mark(delivery) })) }
   }
   if (head === 'scans' && id) {
@@ -195,13 +264,16 @@ async function read(path: string, query: URLSearchParams): Promise<unknown> {
     case 'deliveries':
       return listDeliveries(query)
     case 'deliveries.csv':
-      throw new Refusal(400, 'Downloads gibt es erst in deiner eigenen Installation.')
+    case 'recipients.csv':
+      throw new Refusal(400, m`Downloads gibt es erst in deiner eigenen Installation.`)
+    case 'recipients':
+      return id ? recipient(id) : listRecipients(query)
     case 'scans':
       return listScans(query)
     case 'logs':
       return listLogs(query)
     case 'session':
-      return { ...((await recorded(path, query)) as SessionInfo), home: '../index.html' }
+      return { ...((await recorded(path, query)) as SessionInfo), home: '../' }
     case 'badges':
       return badges()
     case 'queue':
@@ -217,10 +289,6 @@ async function read(path: string, query: URLSearchParams): Promise<unknown> {
     case 'settings': {
       const [reply, { audit }] = await Promise.all([recorded(path, query) as Promise<SettingsOverview>, backend()])
       return { ...reply, sources: await young(reply.sources), audit: [...audit, ...reply.audit] }
-    }
-    case 'ses': {
-      const [reply, live] = await Promise.all([recorded(path, query) as Promise<SesOverview>, backend()])
-      return { ...reply, identities: await live.identities() }
     }
     default:
       return recorded(path, query)
@@ -268,7 +336,7 @@ async function write(method: string, path: string, input: Record<string, any>): 
   }
   throw new Refusal(
     400,
-    path.startsWith('test/') || path.endsWith('/test') ? 'Das ist nur eine Demo ohne Verbindung zu einem Server.' : NOTE,
+    path.startsWith('test/') || path.endsWith('/test') ? m`Das ist nur eine Demo ohne Verbindung zu einem Server.` : NOTE,
   )
 }
 
@@ -292,7 +360,7 @@ export async function replay(address: string, init?: RequestInit): Promise<Respo
     const input = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {}
     return respond(200, await write(method, path, input))
   } catch (error) {
-    if (error instanceof Refusal) return respond(error.status, { error: error.message })
-    return respond(502, { error: error instanceof Error ? error.message : 'Unbekannter Fehler' })
+    if (error instanceof Refusal) return respond(error.status, failure(error.text))
+    return respond(502, failure(error instanceof Error ? textOf(error) : m`Unbekannter Fehler`))
   }
 }

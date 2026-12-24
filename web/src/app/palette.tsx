@@ -5,6 +5,7 @@ import type { DeliveryItem, Page } from '@shared/types.ts'
 import type { MailboxOverview } from '@shared/views.ts'
 import { useApi } from '../lib/api.ts'
 import { stamp } from '../lib/format.ts'
+import { t } from '../lib/i18n.ts'
 import type { Search } from '../lib/search.ts'
 import { cx } from '../ui/cx.ts'
 import { StatusMark } from '../ui/marks.tsx'
@@ -31,7 +32,7 @@ export function Palette({ open, onClose, range }: { open: boolean; onClose: () =
       <BaseDialog.Portal>
         <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-black/70 transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0" />
         <BaseDialog.Popup className="fixed top-[12vh] left-1/2 z-50 w-[calc(100%-2rem)] max-w-[620px] -translate-x-1/2 overflow-hidden rounded-lg border border-edge bg-sheet shadow-2xl shadow-black outline-hidden transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0">
-          <BaseDialog.Title className="sr-only">Suche</BaseDialog.Title>
+          <BaseDialog.Title className="sr-only">{t`Suche`}</BaseDialog.Title>
           <Finder onClose={onClose} range={range} />
         </BaseDialog.Popup>
       </BaseDialog.Portal>
@@ -53,7 +54,7 @@ function Finder({ onClose, range }: { onClose: () => void; range: string | undef
     const keep: Search = range ? { range } : {}
     const pages = PAGES.filter((page) => !query || matches(`${page.title} ${page.words ?? ''}`, query)).map((page): Hit => ({
       id: page.to,
-      group: 'Seiten',
+      group: t`Seiten`,
       label: page.title,
       to: page.to,
       search: keep,
@@ -61,7 +62,7 @@ function Finder({ onClose, range }: { onClose: () => void; range: string | undef
     if (!query) return pages
     const sections = SECTIONS.filter((section) => matches(`${section.title} ${section.words ?? ''}`, query)).map((section): Hit => ({
       id: `settings-${section.id}`,
-      group: 'Einstellungen',
+      group: t`Einstellungen`,
       label: section.title,
       to: '/einstellungen',
       search: { section: section.id },
@@ -69,12 +70,12 @@ function Finder({ onClose, range }: { onClose: () => void; range: string | undef
     const found = deep
       ? (deliveries.data?.items ?? []).map((item): Hit => ({
           id: `delivery-${item.id}`,
-          group: 'Nachrichten der letzten 30 Tage',
+          group: t`Nachrichten der letzten 30 Tage`,
           label: (
             <span className="flex min-w-0 items-center gap-3">
               <StatusMark status={item.status} label={false} />
               <span className="truncate">{item.rcpt}</span>
-              <span className="truncate text-faint">{item.subject ?? 'Ohne Betreff'}</span>
+              <span className="truncate text-faint">{item.subject ?? t`Ohne Betreff`}</span>
             </span>
           ),
           note: stamp(item.at),
@@ -88,7 +89,7 @@ function Finder({ onClose, range }: { onClose: () => void; range: string | undef
           .slice(0, 5)
           .map((box): Hit => ({
             id: `box-${box.address}`,
-            group: 'Postfächer',
+            group: t`Postfächer`,
             label: box.address,
             note: box.name,
             to: '/postfaecher',
@@ -96,7 +97,16 @@ function Finder({ onClose, range }: { onClose: () => void; range: string | undef
           }))
       : []
     const all: Hit[] = deep
-      ? [{ id: 'all', group: 'Suche', label: `Alle Nachrichten mit „${query}“ zeigen`, to: '/nachrichten', search: { ...keep, q: query } }]
+      ? [
+          {
+            id: 'all',
+            group: t`Suche`,
+            label: t`Alle Nachrichten mit „${query}“ zeigen`,
+            to: '/nachrichten',
+            search: { ...keep, q: query },
+          },
+          { id: 'recipients', group: t`Suche`, label: t`Empfänger mit „${query}“ zeigen`, to: '/empfaenger', search: { q: query } },
+        ]
       : []
     return [...found, ...all, ...boxes, ...pages, ...sections]
   }, [query, deep, deliveries.data, mailboxes.data, range])
@@ -128,15 +138,15 @@ function Finder({ onClose, range }: { onClose: () => void; range: string | undef
         aria-expanded="true"
         aria-controls="palette-list"
         aria-activedescendant={hits[active] ? `hit-${hits[active].id}` : undefined}
-        aria-label="Seite, Adresse, Betreff oder ID suchen"
-        placeholder="Seite, Adresse, Betreff oder ID suchen"
+        aria-label={t`Seite, Adresse, Betreff oder ID suchen`}
+        placeholder={t`Seite, Adresse, Betreff oder ID suchen`}
         spellCheck={false}
         value={text}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKey}
         className="h-13 w-full border-b border-line bg-transparent px-5 text-base outline-hidden placeholder:text-faint"
       />
-      <div ref={listRef} id="palette-list" role="listbox" aria-label="Treffer" className="max-h-[min(420px,56vh)] overflow-y-auto p-2">
+      <div ref={listRef} id="palette-list" role="listbox" aria-label={t`Treffer`} className="max-h-[min(420px,56vh)] overflow-y-auto p-2">
         {hits.map((hit, index) => (
           <div key={hit.id}>
             {hits[index - 1]?.group !== hit.group && (
@@ -154,11 +164,11 @@ function Finder({ onClose, range }: { onClose: () => void; range: string | undef
               )}
             >
               <span className="min-w-0 truncate">{hit.label}</span>
-              {hit.note && <span className="num shrink-0 text-xs text-faint">{hit.note}</span>}
+              {hit.note && <span className="num max-w-[45%] shrink-0 truncate text-xs text-faint">{hit.note}</span>}
             </div>
           </div>
         ))}
-        {hits.length === 0 && <p className="px-3 py-6 text-sm text-soft">Nichts gefunden.</p>}
+        {hits.length === 0 && <p className="px-3 py-6 text-sm text-soft">{t`Nichts gefunden.`}</p>}
       </div>
     </>
   )

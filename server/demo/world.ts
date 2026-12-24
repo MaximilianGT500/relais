@@ -133,6 +133,7 @@ export const SUBJECTS = {
     'Drei Ideen für kleine Geschenke',
     'Danke für dieses Jahr',
   ],
+  account: ['Dein Anmeldecode', 'Bestätige deine E-Mail-Adresse', 'Neue Anmeldung erkannt', 'Passwort zurücksetzen'],
   app: ['Bestätige deine E-Mail-Adresse', 'Dein Anmeldecode', 'Passwort zurücksetzen', 'Deine Bestellung ist eingegangen'],
   inbound: [
     'Anfrage zu eurem Angebot',

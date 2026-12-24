@@ -1,4 +1,6 @@
 import type { PasswordRules } from '@shared/views.ts'
+import { list } from './format.ts'
+import { t } from './i18n.ts'
 
 const LOWER = 'abcdefghjkmnpqrstuvwxyz'
 const UPPER = 'ABCDEFGHJKMNPQRSTUVWXYZ'
@@ -20,21 +22,21 @@ export function createPassword(rules: PasswordRules | null): string {
 export function passwordProblem(password: string, rules: PasswordRules | null): string | null {
   if (!rules || password === '') return null
   const missing = [
-    rules.letters && !/[a-z]/i.test(password) ? 'ein Buchstabe' : null,
-    rules.mixedCase && !(/[a-z]/.test(password) && /[A-Z]/.test(password)) ? 'Groß- und Kleinbuchstaben' : null,
-    rules.numbers && !/\d/.test(password) ? 'eine Zahl' : null,
-    rules.special && !/[^a-z\d]/i.test(password) ? 'ein Sonderzeichen' : null,
+    rules.letters && !/[a-z]/i.test(password) ? t`ein Buchstabe` : null,
+    rules.mixedCase && !(/[a-z]/.test(password) && /[A-Z]/.test(password)) ? t`Groß- und Kleinbuchstaben` : null,
+    rules.numbers && !/\d/.test(password) ? t`eine Zahl` : null,
+    rules.special && !/[^a-z\d]/i.test(password) ? t`ein Sonderzeichen` : null,
   ].filter((entry) => entry !== null)
-  if (password.length < rules.length) return `Mindestens ${rules.length} Zeichen`
-  return missing.length > 0 ? `Es fehlt noch: ${missing.join(', ')}` : null
+  if (password.length < rules.length) return t`Mindestens ${rules.length} Zeichen`
+  return missing.length > 0 ? t`Es fehlt noch: ${missing.join(', ')}` : null
 }
 
 export function rulesText(rules: PasswordRules | null): string {
   if (!rules) return ''
   const parts = [
-    rules.mixedCase ? 'Groß- und Kleinbuchstaben' : rules.letters ? 'Buchstaben' : null,
-    rules.numbers ? 'Zahlen' : null,
-    rules.special ? 'Sonderzeichen' : null,
+    rules.mixedCase ? t`Groß- und Kleinbuchstaben` : rules.letters ? t`Buchstaben` : null,
+    rules.numbers ? t`Zahlen` : null,
+    rules.special ? t`Sonderzeichen` : null,
   ].filter((entry) => entry !== null)
-  return `Mindestens ${rules.length} Zeichen${parts.length > 0 ? `, mit ${parts.join(' und ')}` : ''}`
+  return parts.length > 0 ? t`Mindestens ${rules.length} Zeichen, mit ${list(parts)}` : t`Mindestens ${rules.length} Zeichen`
 }

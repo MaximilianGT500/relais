@@ -1,6 +1,8 @@
 import { gunzipSync } from 'node:zlib'
 import { XMLParser } from 'fast-xml-parser'
 import { unzipSync } from 'fflate'
+import { m } from '../../shared/speech.ts'
+import { Problem } from '../../shared/problem.ts'
 
 export interface DmarcReport {
   org: string
@@ -52,15 +54,15 @@ const lower = (value: unknown) => text(value).toLowerCase().replace(/\.$/, '')
 
 export function parseDmarc(source: string): DmarcReport {
   const root = (xml.parse(source) as Node).feedback
-  if (!root) throw new Error('Kein DMARC-Bericht')
+  if (!root) throw new Problem(m`Kein DMARC-Bericht`)
   const feedback = node(root)
   const meta = node(feedback.report_metadata)
   const range = node(meta.date_range)
   const policy = node(feedback.policy_published)
   const domain = lower(policy.domain)
-  if (!domain) throw new Error('DMARC-Bericht ohne Domain')
+  if (!domain) throw new Problem(m`DMARC-Bericht ohne Domain`)
   return {
-    org: text(meta.org_name) || 'Unbekannt',
+    org: text(meta.org_name) || m`Unbekannt`,
     reportId: text(meta.report_id),
     domain,
     begin: Number(range.begin) * 1000 || 0,
@@ -94,9 +96,9 @@ export function parseTlsReport(source: string): TlsReport {
   const body = JSON.parse(source) as Node
   const range = node(body['date-range'])
   const policies = list(body.policies)
-  if (!body['report-id'] || policies.length === 0) throw new Error('Kein TLS-Bericht')
+  if (!body['report-id'] || policies.length === 0) throw new Problem(m`Kein TLS-Bericht`)
   return {
-    org: text(body['organization-name']) || 'Unbekannt',
+    org: text(body['organization-name']) || m`Unbekannt`,
     reportId: text(body['report-id']),
     begin: Date.parse(text(range['start-datetime'])) || 0,
     end: Date.parse(text(range['end-datetime'])) || 0,
@@ -128,7 +130,7 @@ export function expand(name: string, bytes: Uint8Array): { name: string; text: s
     const files = unzipSync(bytes, {
       filter: (file) => {
         total += file.originalSize
-        if (total > MAX_EXPANDED) throw new Error('Archiv ist entpackt zu groß')
+        if (total > MAX_EXPANDED) throw new Problem(m`Archiv ist entpackt zu groß`)
         return /\.(xml|json)$/i.test(file.name)
       },
     })
@@ -142,7 +144,7 @@ export function readReports(name: string, bytes: Uint8Array): ParsedReport[] {
     const start = content.trimStart()
     if (start.startsWith('{')) return { kind: 'tls', report: parseTlsReport(content) }
     if (start.startsWith('<')) return { kind: 'dmarc', report: parseDmarc(content) }
-    throw new Error('Unbekanntes Format, erwartet wird ein DMARC- oder TLS-Bericht')
+    throw new Problem(m`Unbekanntes Format, erwartet wird ein DMARC- oder TLS-Bericht`)
   })
 }
 

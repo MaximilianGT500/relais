@@ -14,14 +14,14 @@ Relais läuft als ein einzelner Container auf deinem Server. Du richtest es in e
 
 ## Was du brauchst
 
-| Was             | Wie viel                                                                                  |
-| --------------- | ----------------------------------------------------------------------------------------- |
-| Server          | Linux mit `amd64` oder `arm64`. Das kann derselbe Server sein, auf dem Mailcow läuft.     |
-| Arbeitsspeicher | Etwa 150 MB                                                                               |
-| Speicherplatz   | Etwa 400 MB für das Image, dazu die Datenbank                                             |
-| Docker          | Compose ab Version 2.24. Fehlt Docker, richtet das Skript es ein.                         |
-| Mailcow         | Ein [API-Key](verbinden.md#mailcow). Den trägst du nach der Installation im Browser ein.  |
-| Domain          | Freiwillig. Ohne Domain erreichst du Relais über einen [SSH-Tunnel](https.md#ssh-tunnel). |
+| Was             | Wie viel                                                                                                                                           |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server          | Linux mit `amd64` oder `arm64`. Das kann derselbe Server sein, auf dem dein Mailserver läuft.                                                      |
+| Arbeitsspeicher | Etwa 150 MB                                                                                                                                        |
+| Speicherplatz   | Etwa 400 MB für das Image, dazu die Datenbank                                                                                                      |
+| Docker          | Compose ab Version 2.24. Fehlt Docker, richtet das Skript es ein.                                                                                  |
+| Mailserver      | [Mailcow](verbinden.md#mailcow) oder [Stalwart](verbinden.md#stalwart) ab Version 0.16. Den Zugang trägst du nach der Installation im Browser ein. |
+| Domain          | Freiwillig. Ohne Domain erreichst du Relais über einen [SSH-Tunnel](https.md#ssh-tunnel).                                                          |
 
 ## Mit dem Installationsskript
 
@@ -31,10 +31,11 @@ curl -fsSL https://raw.githubusercontent.com/MaximilianGT500/relais/main/install
 
 Das Skript geht so vor:
 
-1. Es prüft Architektur, Arbeitsspeicher, Speicherplatz und Docker. Fehlt Docker, fragt es, ob es das offizielle Skript von get.docker.com ausführen soll.
-2. Es fragt nach einer Domain. Sind die Ports 80 und 443 frei, startet es Caddy mit und holt das Zertifikat. Belegt Mailcow die Ports, bietet es an, Relais über dessen Nginx auszuliefern. Mehr dazu unter [Domain und HTTPS](https.md).
-3. Es legt die Dateien in `/opt/relais` ab, lädt das Image, startet Relais und wartet, bis es antwortet.
-4. Es zeigt dir die Adresse und den Einrichtungscode.
+1. Es fragt nach der Sprache. Relais spricht Deutsch, Englisch, Französisch, Spanisch, Italienisch und Niederländisch, das Skript selbst Deutsch und Englisch.
+2. Es prüft Architektur, Arbeitsspeicher, Speicherplatz und Docker. Fehlt Docker, fragt es, ob es das offizielle Skript von get.docker.com ausführen soll.
+3. Es fragt nach einer Domain. Sind die Ports 80 und 443 frei, startet es Caddy mit und holt das Zertifikat. Belegt Mailcow die Ports, bietet es an, Relais über dessen Nginx auszuliefern. Mehr dazu unter [Domain und HTTPS](https.md).
+4. Es legt die Dateien in `/opt/relais` ab, lädt das Image, startet Relais und wartet, bis es antwortet.
+5. Es zeigt dir die Adresse und den Einrichtungscode.
 
 Was es tut, steht in `/var/log/relais-install.log`. Willst du das Skript vorher lesen, lade es herunter und starte es dann:
 
@@ -54,8 +55,10 @@ curl -fsSL https://raw.githubusercontent.com/MaximilianGT500/relais/main/install
 
 | Option           | Bedeutung                                                                                                |
 | ---------------- | -------------------------------------------------------------------------------------------------------- |
+| `--lang KÜRZEL`  | Sprache von Relais: `de`, `en`, `fr`, `es`, `it` oder `nl`                                               |
 | `--domain NAME`  | Domain für HTTPS                                                                                         |
 | `--proxy ART`    | Wer HTTPS übernimmt: `caddy`, `mailcow` oder `own` für deinen eigenen Webserver. Sonst wählt das Skript. |
+| `--database ART` | `sqlite` (Standard) oder `postgres`, dann läuft [PostgreSQL](betrieb.md#sqlite-oder-postgresql) mit      |
 | `--port ZAHL`    | Port auf dem Server, Standard `8095`                                                                     |
 | `--bind ADRESSE` | Adresse, an der der Port lauscht, Standard `127.0.0.1`                                                   |
 | `--dir ORDNER`   | Installationsordner, Standard `/opt/relais`                                                              |
@@ -90,11 +93,13 @@ Im Protokoll steht der Einrichtungscode. Relais lauscht zuerst nur auf `127.0.0.
 | Tag      | Was du bekommst                             |
 | -------- | ------------------------------------------- |
 | `latest` | Den neuesten Stand                          |
-| `1.2`    | Version 1.2 mit allen Fehlerbehebungen dazu |
-| `1.2.0`  | Genau diese Version                         |
+| `2.0`    | Version 2.0 mit allen Fehlerbehebungen dazu |
+| `2.0.0`  | Genau diese Version                         |
 | `sha-…`  | Das Image zu einem bestimmten Commit        |
 
 Das Image läuft auf `amd64` und `arm64`. Der Container arbeitet ohne Root-Rechte, sein Dateisystem ist schreibgeschützt. Schreiben kann er nur ins Volume `data`, dort liegen Datenbank und Schlüssel.
+
+Mit PostgreSQL statt SQLite startest du es so, wie es unter [Betrieb](betrieb.md#sqlite-oder-postgresql) steht.
 
 Eigene Anpassungen schreibst du in eine `compose.override.yaml` daneben. Docker nimmt sie von selbst dazu, und ein Update lässt sie in Ruhe. Steht in deiner `.env` ein `COMPOSE_FILE`, hängst du die Datei dort an: `COMPOSE_FILE=compose.yaml:docker/mailcow.yml:compose.override.yaml`.
 
@@ -173,9 +178,11 @@ Danach öffnest du `http://localhost:8095`. Mit Strg+C ist alles wieder weg.
 1. Öffne die Adresse, die dir das Skript zeigt.
 2. Gib den Einrichtungscode ein. Du findest ihn jederzeit mit `sudo relais code` oder in `docker compose logs relais`.
 3. Leg deinen Zugang an. Unter **Einstellungen › Mein Konto** schaltest du danach den Zwei-Faktor-Schutz ein.
-4. Trag unter **Einstellungen › Mailcow** die Adresse und den API-Key ein und klick auf **Verbindung testen**.
+4. Wähl unter **Einstellungen › Mailserver** Mailcow oder Stalwart, trag Adresse und Zugang ein und klick auf **Verbindung testen**.
 
-Relais liest dann zuerst das Protokoll ein, das Mailcow noch vorhält. Nach ein paar Sekunden stehen die ersten Nachrichten in der Übersicht. Wie du Rspamd, Amazon SES und deinen DNS-Anbieter dazunimmst, steht unter [Verbinden](verbinden.md).
+Bei Mailcow liest Relais dann zuerst das Protokoll ein, das Mailcow noch vorhält, und nach ein paar Sekunden stehen die ersten Nachrichten in der Übersicht. Bei Stalwart erscheint jede Nachricht ab diesem Moment. Wie du Versanddienste wie Brevo oder Amazon SES und deinen DNS-Anbieter dazunimmst, steht unter [Verbinden](verbinden.md).
+
+Die Sprache der Oberfläche wählt jeder Zugang selbst, unter **Einstellungen › Mein Konto**.
 
 ## Wenn etwas nicht klappt
 

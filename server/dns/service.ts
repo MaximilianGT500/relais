@@ -10,7 +10,9 @@ import {
   type SpreadAnswer,
   type ZoneView,
 } from '../../shared/dns.ts'
+import { Problem } from '../../shared/problem.ts'
 import { checkRecord, isUnder, PlanProblem, planEdits, type PlannedSet, type RecordEdit, type ZoneSet } from '../../shared/records.ts'
+import { m, packText, type Text, unpackText } from '../../shared/speech.ts'
 import type { RecordCheck } from '../../shared/types.ts'
 import type { Context } from '../context.ts'
 import { InputError, describeError } from '../lib/http.ts'
@@ -68,11 +70,11 @@ export interface AccountInput {
   config: DnsConfig
 }
 
-export class DnsConflict extends Error {
+export class DnsConflict extends Problem {
   readonly previews: EditPreview[]
 
   constructor(previews: EditPreview[]) {
-    super('In der Zone hat sich inzwischen etwas geändert. Sieh dir die Änderung noch einmal an.')
+    super(m`In der Zone hat sich inzwischen etwas geändert. Sieh dir die Änderung noch einmal an.`)
     this.previews = previews
   }
 }
@@ -83,13 +85,14 @@ const familyOf = (provider: string) => provider.replace(/_ccp$/, '')
 
 export class DnsService {
   readonly #ctx: Context
+  #accounts: AccountRow[] = []
 
   constructor(ctx: Context) {
     this.#ctx = ctx
   }
 
-  #rows(): AccountRow[] {
-    return this.#ctx.db.all<AccountRow>('SELECT * FROM dns_accounts ORDER BY id')
+  async load() {
+    this.#accounts = await this.#ctx.db.all<AccountRow>('SELECT * FROM dns_accounts ORDER BY id')
   }
 
   #config(row: Pick<AccountRow, 'config'>): DnsConfig {
@@ -97,7 +100,7 @@ export class DnsService {
   }
 
   accounts(): DnsAccount[] {
-    return this.#rows()
+    return this.#accounts
       .filter((row) => isDnsProvider(row.provider))
       .map((row) => {
         const provider = row.provider as DnsProviderId
@@ -114,14 +117,14 @@ export class DnsService {
           ),
           zones: (JSON.parse(row.zones) as ZoneRef[]).map((zone) => zone.name),
           lastOkAt: row.last_ok_at,
-          lastError: row.last_error,
+          lastError: unpackText(row.last_error),
           lastErrorAt: row.last_error_at,
         }
       })
   }
 
   get connected() {
-    return (this.#ctx.db.value<number>('SELECT count(*) FROM dns_accounts') ?? 0) > 0
+    return this.#accounts.length > 0
   }
 
   #candidates(): string[] {
@@ -148,63 +151,67 @@ export class DnsService {
     const clean: DnsConfig = before.endpoint ? { endpoint: before.endpoint } : {}
     for (const field of DNS_PROVIDERS[provider].fields) {
       const value = (config[field.key] ?? '').trim() || (field.secret ? (before[field.key] ?? '') : '')
-      if (!value && !field.optional) throw new InputError(`${field.label} fehlt`)
+      if (!value && !field.optional) throw new InputError(m`${field.label} fehlt`)
       clean[field.key] = value
     }
-    if (clean.url && !/^https?:\/\/[^\s/]+/i.test(clean.url)) throw new InputError('Die Adresse muss mit http:// oder https:// beginnen')
+    if (clean.url && !/^https?:\/\/[^\s/]+/i.test(clean.url)) throw new InputError(m`Die Adresse muss mit http:// oder https:// beginnen`)
     return clean
   }
 
   async save(id: number | null, input: AccountInput, endpoint?: string): Promise<number> {
     const { db, vault } = this.#ctx
-    const row = id === null ? null : db.get<AccountRow>('SELECT * FROM dns_accounts WHERE id = ?', [id])
-    if (id !== null && !row) throw new InputError('Diese Verbindung gibt es nicht mehr')
-    if (row && row.provider !== input.provider) throw new InputError('Der Anbieter einer Verbindung lässt sich nicht ändern')
+    const row = this.#accounts.find((account) => account.id === id)
+    if (id !== null && !row) throw new InputError(m`Diese Verbindung gibt es nicht mehr`)
+    if (row && row.provider !== input.provider) throw new InputError(m`Der Anbieter einer Verbindung lässt sich nicht ändern`)
     const config = this.#clean(input.provider, input.config, row ? this.#config(row) : endpoint ? { endpoint } : {})
     const zones = await this.#with(input.provider, config, (client) => client.zones(this.#candidates()))
-    const values = [
-      input.name.trim() || DNS_PROVIDERS[input.provider].title,
-      vault.seal(JSON.stringify(config)),
-      JSON.stringify(zones),
-      Date.now(),
-    ]
+    const values = {
+      name: input.name.trim() || DNS_PROVIDERS[input.provider].title,
+      config: vault.seal(JSON.stringify(config)),
+      zones: JSON.stringify(zones),
+      last_ok_at: Date.now(),
+    }
     if (row) {
-      db.run('UPDATE dns_accounts SET name = ?, config = ?, zones = ?, last_ok_at = ?, last_error = NULL WHERE id = ?', [...values, row.id])
+      await db.run(
+        'UPDATE dns_accounts SET name = :name, config = :config, zones = :zones, last_ok_at = :last_ok_at, last_error = NULL WHERE id = :id',
+        { ...values, id: row.id },
+      )
+      await this.load()
       return row.id
     }
-    return db.run('INSERT INTO dns_accounts (name, config, zones, last_ok_at, provider, created_at) VALUES (?, ?, ?, ?, ?, ?)', [
-      ...values,
-      input.provider,
-      Date.now(),
-    ]).id
+    const added = await db.insert('dns_accounts', { ...values, provider: input.provider, created_at: Date.now() })
+    await this.load()
+    return added
   }
 
-  remove(id: number): string | null {
-    const name = this.#ctx.db.value<string>('SELECT name FROM dns_accounts WHERE id = ?', [id]) ?? null
-    this.#ctx.db.run('DELETE FROM dns_accounts WHERE id = ?', [id])
+  async remove(id: number): Promise<string | null> {
+    const name = this.#accounts.find((account) => account.id === id)?.name ?? null
+    await this.#ctx.db.run('DELETE FROM dns_accounts WHERE id = ?', [id])
+    await this.load()
     return name
   }
 
-  async refresh(): Promise<{ zones: number; failed: string[] }> {
+  async refresh(): Promise<{ zones: number; failed: Text[] }> {
     const { db } = this.#ctx
     let zones = 0
-    const failed: string[] = []
-    for (const row of this.#rows()) {
+    const failed: Text[] = []
+    for (const row of this.#accounts) {
       if (!isDnsProvider(row.provider)) continue
       try {
         const found = await this.#with(row.provider, this.#config(row), (client) => client.zones(this.#candidates()))
         zones += found.length
-        db.run('UPDATE dns_accounts SET zones = ?, last_ok_at = ?, last_error = NULL WHERE id = ?', [
+        await db.run('UPDATE dns_accounts SET zones = ?, last_ok_at = ?, last_error = NULL WHERE id = ?', [
           JSON.stringify(found),
           Date.now(),
           row.id,
         ])
       } catch (error) {
         const reason = describeError(error)
-        failed.push(`${row.name}: ${reason}`)
-        db.run('UPDATE dns_accounts SET last_error = ?, last_error_at = ? WHERE id = ?', [reason, Date.now(), row.id])
+        failed.push(m`${row.name}: ${reason}`)
+        await db.run('UPDATE dns_accounts SET last_error = ?, last_error_at = ? WHERE id = ?', [packText(reason), Date.now(), row.id])
       }
     }
+    await this.load()
     return { zones, failed }
   }
 
@@ -219,10 +226,10 @@ export class DnsService {
       try {
         known[domain] = (await findDelegation(this.#ctx.network, domain)) ?? { zone: domain, nameservers: [] }
       } catch (error) {
-        log.debug(`Nameserver von ${domain}: ${describeError(error)}`)
+        log.debug(m`Nameserver von ${domain}: ${describeError(error)}`)
       }
     }
-    this.#ctx.snapshots.put('dns.delegations', known)
+    await this.#ctx.snapshots.put('dns.delegations', known)
   }
 
   #isDelegated(place: Place): boolean {
@@ -234,7 +241,7 @@ export class DnsService {
   }
 
   #places(name: string): Place[] {
-    return this.#rows()
+    return this.#accounts
       .filter((row) => isDnsProvider(row.provider))
       .flatMap((row) =>
         (JSON.parse(row.zones) as ZoneRef[])
@@ -262,14 +269,14 @@ export class DnsService {
   }
 
   #configOf(account: number): DnsConfig {
-    const row = this.#ctx.db.get<AccountRow>('SELECT * FROM dns_accounts WHERE id = ?', [account])
-    if (!row) throw new InputError('Diese Verbindung gibt es nicht mehr')
+    const row = this.#accounts.find((entry) => entry.id === account)
+    if (!row) throw new InputError(m`Diese Verbindung gibt es nicht mehr`)
     return this.#config(row)
   }
 
   async zone(name: string): Promise<ZoneView> {
     const place = this.#places(name)[0]
-    if (!place) throw new InputError(`Für ${name} ist kein DNS-Anbieter verbunden`)
+    if (!place) throw new InputError(m`Für ${name} ist kein DNS-Anbieter verbunden`)
     const sets = await this.#with(place.account.provider, this.#configOf(place.account.id), (client) => client.sets(place.zone))
     return {
       zone: place.zone.name,
@@ -284,14 +291,14 @@ export class DnsService {
     const groups = new Map<string, { place: Place; edits: RecordEdit[] }>()
     for (const edit of edits) {
       const place = this.#places(edit.name)[0]
-      if (!place) throw new InputError(`Für ${edit.name} ist kein DNS-Anbieter verbunden`)
+      if (!place) throw new InputError(m`Für ${edit.name} ist kein DNS-Anbieter verbunden`)
       for (const value of edit.add) {
         const problem = checkRecord(edit.type, edit.name, value, place.zone.name)
-        if (problem) throw new InputError(`${edit.name}: ${problem}`)
+        if (problem) throw new InputError(m`${edit.name}: ${problem}`)
       }
       const { types } = DNS_PROVIDERS[place.account.provider]
       if (!types.includes(edit.type))
-        throw new InputError(`${place.account.name} unterstützt über die API keine Einträge vom Typ ${edit.type}`)
+        throw new InputError(m`${place.account.name} unterstützt über die API keine Einträge vom Typ ${edit.type}`)
       const key = `${place.account.id} ${place.zone.name}`
       const group = groups.get(key) ?? { place, edits: [] }
       group.edits.push(edit)
@@ -344,15 +351,15 @@ export class DnsService {
         try {
           await client.apply(zone, changes)
         } catch (error) {
-          throw new Error(`${describeError(error)}${await this.#restore(client, zone, changes)}`)
+          throw new Problem(await this.#restore(client, zone, changes, describeError(error)))
         }
       })
-      this.#record(account.id, zone.name, changes, actor)
+      await this.#record(account.id, zone.name, changes, actor)
     }
     return previews
   }
 
-  async #restore(client: DnsClient, zone: ZoneRef, changes: PlannedSet[]): Promise<string> {
+  async #restore(client: DnsClient, zone: ZoneRef, changes: PlannedSet[], problem: Text): Promise<Text> {
     try {
       const now = await client.sets(zone)
       const back = changes.flatMap((change): PlannedSet[] => {
@@ -361,21 +368,21 @@ export class DnsService {
         if (sameValues(values, change.before)) return []
         return [{ ...change, before: values, after: change.before, ttl: change.ttlBefore ?? change.ttl, proxied: change.proxiedBefore }]
       })
-      if (back.length === 0) return ''
+      if (back.length === 0) return problem
       await client.apply(zone, back)
-      return '. Der alte Stand ist wiederhergestellt.'
+      return m`${problem}. Der alte Stand ist wiederhergestellt.`
     } catch (error) {
-      log.error(`${zone.name}: Der alte Stand ließ sich nicht wiederherstellen`, error)
-      return '. Ein Teil der Änderung ist schon gespeichert. Sieh dir die Zone an.'
+      log.error(m`${zone.name}: Der alte Stand ließ sich nicht wiederherstellen`, error)
+      return m`${problem}. Ein Teil der Änderung ist schon gespeichert. Sieh dir die Zone an.`
     }
   }
 
-  #record(account: number, zone: string, changes: PlannedSet[], actor: string) {
+  async #record(account: number, zone: string, changes: PlannedSet[], actor: string) {
     const { db } = this.#ctx
     const at = Date.now()
-    db.tx(() => {
+    await db.tx(async () => {
       for (const change of changes) {
-        db.run(
+        await db.run(
           `INSERT INTO dns_edits (at, actor, account, zone, name, type, before, after, ttl_before, ttl, proxied_before, proxied)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
@@ -397,8 +404,8 @@ export class DnsService {
     })
   }
 
-  edits(limit = 200): DnsEditItem[] {
-    return this.#ctx.db.all<EditRow>('SELECT * FROM dns_edits ORDER BY id DESC LIMIT ?', [limit]).map((row) => ({
+  async edits(limit = 200): Promise<DnsEditItem[]> {
+    return (await this.#ctx.db.all<EditRow>('SELECT * FROM dns_edits ORDER BY id DESC LIMIT ?', [limit])).map((row) => ({
       id: row.id,
       at: row.at,
       actor: row.actor,
@@ -412,13 +419,16 @@ export class DnsService {
     }))
   }
 
-  pendingSince(record: Pick<RecordCheck, 'edits' | 'live'>, now = Date.now()): number | null {
+  async pendingSince(record: Pick<RecordCheck, 'edits' | 'live'>, now = Date.now()): Promise<number | null> {
     let since: number | null = null
     for (const { name, type, add, remove } of record.edits) {
       if (add.length === 0) continue
       const place = this.#places(name)[0]
       if (!place || !this.#isDelegated(place)) return null
-      const row = this.#ctx.db.get<EditRow>('SELECT * FROM dns_edits WHERE name = ? AND type = ? ORDER BY id DESC LIMIT 1', [name, type])
+      const row = await this.#ctx.db.get<EditRow>('SELECT * FROM dns_edits WHERE name = ? AND type = ? ORDER BY id DESC LIMIT 1', [
+        name,
+        type,
+      ])
       if (!row || now - row.at > PENDING) return null
       const prefix = Array.isArray(remove) ? '' : remove.prefix.toLowerCase()
       const saved = (JSON.parse(row.after) as string[]).filter((value) => value.toLowerCase().startsWith(prefix))
@@ -429,7 +439,7 @@ export class DnsService {
   }
 
   async spread(type: string, name: string): Promise<SpreadAnswer[]> {
-    if (!SPREAD_TYPES.has(type)) throw new InputError(`Einträge vom Typ ${type} lassen sich nicht vergleichen`)
+    if (!SPREAD_TYPES.has(type)) throw new InputError(m`Einträge vom Typ ${type} lassen sich nicht vergleichen`)
     const { network } = this.#ctx
     const ask = async (server: string, title: string, kind: SpreadAnswer['kind']): Promise<SpreadAnswer> => {
       try {
@@ -445,7 +455,7 @@ export class DnsService {
         const [address] = await addressesOf(network, host)
         return address
           ? ask(address, host, 'authority')
-          : ({ server: host, title: host, kind: 'authority', values: null, error: 'Keine IP-Adresse gefunden' } satisfies SpreadAnswer)
+          : ({ server: host, title: host, kind: 'authority', values: null, error: m`Keine IP-Adresse gefunden` } satisfies SpreadAnswer)
       }),
     )
     const publics = await Promise.all(PUBLIC_RESOLVERS.map(([server, title]) => ask(server, title, 'public')))

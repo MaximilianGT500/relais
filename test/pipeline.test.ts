@@ -52,47 +52,39 @@ async function mailcow(t: TestContext) {
 
 test('von der Mailcow-API bis zur fertigen Zustellung, ohne Zeilen doppelt zu lesen', async (t) => {
   const { state, url } = await mailcow(t)
-  const relais = openRelais({ MAILCOW_URL: url, MAILCOW_API_KEY: KEY })
+  const relais = await openRelais({ MAILCOW_URL: url, MAILCOW_API_KEY: KEY })
   t.after(() => relais.close())
   for (const shown of [60, 60, 61, 150, state.lines.length, state.lines.length]) {
     state.shown = shown
-    const status = await relais.ctx.scheduler.trigger('mailcow.postfix')
+    const status = await relais.ctx.scheduler.trigger('server.log')
     assert.equal(status?.lastError, null)
   }
-  assert.equal(relais.ctx.db.value("SELECT count(*) FROM logs WHERE service = 'postfix'"), state.lines.length)
-  const rows = deliveriesOf(relais)
+  assert.equal(await relais.ctx.db.value("SELECT count(*) FROM logs WHERE service = 'postfix'"), state.lines.length)
+  const rows = await deliveriesOf(relais)
   assert.equal(rows.find((row) => row.rcpt === 'voll1@gmail.test')?.status, 'expired')
   assert.equal(rows.find((row) => row.rcpt === 'grey1@outlook.test')?.attempts, 2)
 })
 
 test('die Warteschlange zeigt Anbieter und Grund, Aktionen gehen an Mailcow', async (t) => {
   const { state, url } = await mailcow(t)
-  const relais = openRelais({ MAILCOW_URL: url, MAILCOW_API_KEY: KEY })
+  const relais = await openRelais({ MAILCOW_URL: url, MAILCOW_API_KEY: KEY })
   t.after(() => relais.close())
-  await relais.ctx.scheduler.trigger('mailcow.queue')
+  await relais.ctx.scheduler.trigger('server.queue')
   const [item] = relais.ctx.snapshots.data<QueueItem[]>('queue')!
   assert.deepEqual(
     [item!.id, item!.recipients[0]!.category, item!.recipients[0]!.address],
     ['67244D0D2D', 'mailbox_full', 'voll1@gmail.test'],
   )
-  await relais.ctx.clients().mailcow.queueAction('delete', ['67244D0D2D'])
-  await relais.ctx.clients().mailcow.queueAction('flush', [])
+  await relais.ctx.clients().mail.queueAction('delete', ['67244D0D2D'])
+  await relais.ctx.clients().mail.queueAction('flush', [])
   assert.equal(state.posted.length, 2)
 })
 
 test('mit falschem Schlüssel fragt Relais nur einmal', async (t) => {
   const { state, url } = await mailcow(t)
-  const relais = openRelais({ MAILCOW_URL: url, MAILCOW_API_KEY: 'FALSCH' })
+  const relais = await openRelais({ MAILCOW_URL: url, MAILCOW_API_KEY: 'FALSCH' })
   t.after(() => relais.close())
-  const jobs = [
-    'mailcow.postfix',
-    'mailcow.queue',
-    'mailcow.host',
-    'mailcow.directory',
-    'mailcow.quarantine',
-    'mailcow.bans',
-    'mailcow.logs',
-  ]
+  const jobs = ['server.log', 'server.queue', 'server.host', 'server.directory', 'server.quarantine', 'server.bans', 'server.logs']
   const results = await Promise.all(jobs.map((id) => relais.ctx.scheduler.trigger(id)))
   assert.ok(
     results.every((result) => result?.lastError === 'Mailcow akzeptiert den API-Key nicht'),

@@ -1,6 +1,7 @@
 import { RefreshCw } from 'lucide-react'
 import type { SpreadAnswer } from '@shared/dns.ts'
 import { useApi } from '../../lib/api.ts'
+import { say, t } from '../../lib/i18n.ts'
 import { Button } from '../../ui/controls.tsx'
 import { cx } from '../../ui/cx.ts'
 import { Loaded } from '../../ui/layout.tsx'
@@ -13,8 +14,8 @@ export interface SpreadTarget {
 }
 
 const GROUPS: { kind: SpreadAnswer['kind']; title: string }[] = [
-  { kind: 'authority', title: 'Zuständige Nameserver' },
-  { kind: 'public', title: 'Öffentliche Resolver' },
+  { kind: 'authority', title: t`Zuständige Nameserver` },
+  { kind: 'public', title: t`Öffentliche Resolver` },
 ]
 
 const same = (a: string[] | null, b: string[] | null) => a !== null && b !== null && a.join('\n') === b.join('\n')
@@ -26,10 +27,10 @@ function Answers({ answers }: { answers: SpreadAnswer[] }) {
     <>
       <p className="mb-5 text-soft">
         {truth === null
-          ? 'Keiner der zuständigen Nameserver hat geantwortet.'
+          ? t`Keiner der zuständigen Nameserver hat geantwortet.`
           : late === 0
-            ? 'Alle Server, die geantwortet haben, liefern dasselbe.'
-            : 'Einige Server liefern noch einen anderen Stand. Das legt sich, sobald ihre zwischengespeicherte Antwort abläuft.'}
+            ? t`Alle Server, die geantwortet haben, liefern dasselbe.`
+            : t`Einige Server liefern noch einen anderen Stand. Das legt sich, sobald ihre zwischengespeicherte Antwort abläuft.`}
       </p>
       {GROUPS.map(({ kind, title }) => (
         <section key={kind} className="mb-6 last:mb-0">
@@ -56,9 +57,9 @@ function Answers({ answers }: { answers: SpreadAnswer[] }) {
                       )}
                     >
                       {answer.error ? (
-                        <span className="font-sans text-sm text-faint">{answer.error}</span>
+                        <span className="font-sans text-sm text-faint">{say(answer.error)}</span>
                       ) : answer.values!.length === 0 ? (
-                        <span className="font-sans text-sm text-faint">Kein Eintrag</span>
+                        <span className="font-sans text-sm text-faint">{t`Kein Eintrag`}</span>
                       ) : (
                         answer.values!.map((value) => (
                           <span key={value} className="block">
@@ -86,9 +87,11 @@ function Spread({ target }: { target: SpreadTarget }) {
       </p>
       <Loaded query={spread}>{(data) => <Answers answers={data.answers} />}</Loaded>
       <div className="mt-6 flex justify-end">
-        <Button icon={<RefreshCw size={13} />} busy={spread.isFetching} onClick={() => void spread.refetch()}>
-          Noch einmal fragen
-        </Button>
+        <Button
+          icon={<RefreshCw size={13} />}
+          busy={spread.isFetching}
+          onClick={() => void spread.refetch()}
+        >{t`Noch einmal fragen`}</Button>
       </div>
     </>
   )
@@ -96,7 +99,7 @@ function Spread({ target }: { target: SpreadTarget }) {
 
 export function SpreadDialog({ target, onClose }: { target: SpreadTarget | null; onClose: () => void }) {
   return (
-    <Dialog open={target !== null} onClose={onClose} title="Was die Nameserver antworten" width="max-w-2xl">
+    <Dialog open={target !== null} onClose={onClose} title={t`Was die Nameserver antworten`} width="max-w-2xl">
       {target && <Spread key={`${target.type} ${target.name}`} target={target} />}
     </Dialog>
   )

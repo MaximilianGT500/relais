@@ -1,111 +1,137 @@
-export type RoutePresetId =
-  'ses' | 'mailgun' | 'mailjet' | 'brevo' | 'sendgrid' | 'postmark' | 'smtp2go' | 'mailersend' | 'resend' | 'custom'
+import { SERVICES, SES_REGIONS, type ServiceType } from './services.ts'
+import { m, type Text } from './speech.ts'
+
+export type RoutePresetId = ServiceType | 'custom'
 
 export interface RoutePreset {
-  title: string
-  hosts: { host: string; label: string }[]
+  title: Text
+  hosts: { host: string; label: Text }[]
   ports: number[]
-  user: { label: string; value?: string; placeholder?: string }
-  password: { label: string }
-  note: string
+  user: { label: Text; value?: string; placeholder?: string }
+  password: { label: Text }
+  note: Text
   pattern: RegExp | null
   include?: string
+  formerly?: string[]
 }
 
 export const ROUTE_PRESETS: Record<RoutePresetId, RoutePreset> = {
   ses: {
-    title: 'Amazon SES',
+    title: SERVICES.ses.title,
     hosts: [],
     ports: [587, 2587],
-    user: { label: 'SMTP-Benutzer', placeholder: 'AKIA…' },
-    password: { label: 'SMTP-Passwort' },
-    note: 'Die Domain des Absenders muss in SES bestätigt sein.',
+    user: { label: m`SMTP-Benutzer`, placeholder: 'AKIA…' },
+    password: { label: m`SMTP-Passwort` },
+    note: m`Die Domain des Absenders muss in SES bestätigt sein.`,
     pattern: /^email-smtp(-fips)?\.[a-z0-9-]+\.amazonaws\.com$/,
   },
   mailgun: {
-    title: 'Mailgun',
+    title: SERVICES.mailgun.title,
     hosts: [
-      { host: 'smtp.eu.mailgun.org', label: 'Europa' },
+      { host: 'smtp.eu.mailgun.org', label: m`Europa` },
       { host: 'smtp.mailgun.org', label: 'USA' },
     ],
     ports: [587, 2525],
-    user: { label: 'SMTP-Benutzer', placeholder: 'postmaster@example.com' },
-    password: { label: 'SMTP-Passwort' },
-    note: 'Die DKIM-Einträge für deine Domain zeigt dir Mailgun unter „Sending“, „Domains“.',
+    user: { label: m`SMTP-Benutzer`, placeholder: 'postmaster@example.com' },
+    password: { label: m`SMTP-Passwort` },
+    note: m`Die DKIM-Einträge für deine Domain zeigt dir Mailgun unter „Sending“, „Domains“.`,
     pattern: /(^|\.)mailgun\.org$/,
     include: 'mailgun.org',
   },
   mailjet: {
-    title: 'Mailjet',
-    hosts: [{ host: 'in-v3.mailjet.com', label: 'Standard' }],
+    title: SERVICES.mailjet.title,
+    hosts: [{ host: 'in-v3.mailjet.com', label: m`Standard` }],
     ports: [587, 2525],
-    user: { label: 'API-Schlüssel' },
-    password: { label: 'Geheimer Schlüssel' },
-    note: 'Den DKIM-Eintrag zeigt dir Mailjet in den Einstellungen der Absenderdomain.',
+    user: { label: m`API-Schlüssel` },
+    password: { label: m`Geheimer Schlüssel` },
+    note: m`Den DKIM-Eintrag zeigt dir Mailjet in den Einstellungen der Absenderdomain.`,
     pattern: /(^|\.)mailjet\.com$/,
     include: 'spf.mailjet.com',
   },
   brevo: {
-    title: 'Brevo',
-    hosts: [{ host: 'smtp-relay.brevo.com', label: 'Standard' }],
+    title: SERVICES.brevo.title,
+    hosts: [{ host: 'smtp-relay.brevo.com', label: m`Standard` }],
     ports: [587, 2525],
-    user: { label: 'SMTP-Benutzer', placeholder: 'emi@example.com' },
-    password: { label: 'SMTP-Schlüssel' },
-    note: 'Nimm einen SMTP-Schlüssel, keinen API-Schlüssel. Die DKIM-Einträge zeigt dir Brevo unter „Domains“.',
+    user: { label: m`SMTP-Benutzer`, placeholder: 'emi@example.com' },
+    password: { label: m`SMTP-Schlüssel` },
+    note: m`Nimm einen SMTP-Schlüssel, keinen API-Schlüssel. Die DKIM-Einträge zeigt dir Brevo unter „Domains“.`,
     pattern: /(^|\.)(brevo|sendinblue)\.com$/,
   },
   sendgrid: {
-    title: 'SendGrid',
-    hosts: [{ host: 'smtp.sendgrid.net', label: 'Standard' }],
+    title: SERVICES.sendgrid.title,
+    hosts: [{ host: 'smtp.sendgrid.net', label: m`Standard` }],
     ports: [587, 2525],
-    user: { label: 'Benutzer', value: 'apikey' },
-    password: { label: 'API-Schlüssel' },
-    note: 'Der Benutzer heißt immer „apikey“. Die CNAME-Einträge zeigt dir SendGrid bei der „Sender Authentication“.',
+    user: { label: m`Benutzer`, value: 'apikey' },
+    password: { label: m`API-Schlüssel` },
+    note: m`Der Benutzer heißt immer „apikey“. Die CNAME-Einträge zeigt dir SendGrid bei der „Sender Authentication“.`,
     pattern: /(^|\.)sendgrid\.net$/,
   },
   postmark: {
-    title: 'Postmark',
-    hosts: [{ host: 'smtp.postmarkapp.com', label: 'Standard' }],
+    title: SERVICES.postmark.title,
+    hosts: [{ host: 'smtp.postmarkapp.com', label: m`Standard` }],
     ports: [587, 2525],
-    user: { label: 'Server-Token' },
-    password: { label: 'Server-Token' },
-    note: 'Benutzer und Passwort sind beide der Token des Servers in Postmark.',
+    user: { label: m`Server-Token` },
+    password: { label: m`Server-Token` },
+    note: m`Benutzer und Passwort sind beide der Token des Servers in Postmark.`,
     pattern: /(^|\.)postmarkapp\.com$/,
   },
   smtp2go: {
-    title: 'SMTP2GO',
-    hosts: [{ host: 'mail.smtp2go.com', label: 'Standard' }],
+    title: SERVICES.smtp2go.title,
+    hosts: [{ host: 'mail.smtp2go.com', label: m`Standard` }],
     ports: [587, 2525],
-    user: { label: 'SMTP-Benutzer' },
-    password: { label: 'SMTP-Passwort' },
-    note: 'Den Benutzer legst du bei SMTP2GO unter „Sending“, „SMTP Users“ an.',
+    user: { label: m`SMTP-Benutzer` },
+    password: { label: m`SMTP-Passwort` },
+    note: m`Den Benutzer legst du bei SMTP2GO unter „Sending“, „SMTP Users“ an.`,
     pattern: /(^|\.)smtp2go\.com$/,
   },
   mailersend: {
-    title: 'MailerSend',
-    hosts: [{ host: 'smtp.mailersend.net', label: 'Standard' }],
+    title: SERVICES.mailersend.title,
+    hosts: [{ host: 'smtp.mailersend.net', label: m`Standard` }],
     ports: [587, 2525],
-    user: { label: 'SMTP-Benutzer' },
-    password: { label: 'SMTP-Passwort' },
-    note: 'Den Benutzer legst du bei MailerSend in den Einstellungen der Domain an.',
+    user: { label: m`SMTP-Benutzer` },
+    password: { label: m`SMTP-Passwort` },
+    note: m`Den Benutzer legst du bei MailerSend in den Einstellungen der Domain an.`,
     pattern: /(^|\.)mailersend\.net$/,
   },
   resend: {
-    title: 'Resend',
-    hosts: [{ host: 'smtp.resend.com', label: 'Standard' }],
+    title: SERVICES.resend.title,
+    hosts: [{ host: 'smtp.resend.com', label: m`Standard` }],
     ports: [587, 2587],
-    user: { label: 'Benutzer', value: 'resend' },
-    password: { label: 'API-Schlüssel' },
-    note: 'Der Benutzer heißt immer „resend“.',
+    user: { label: m`Benutzer`, value: 'resend' },
+    password: { label: m`API-Schlüssel` },
+    note: m`Der Benutzer heißt immer „resend“.`,
     pattern: /(^|\.)resend\.com$/,
   },
+  scaleway: {
+    title: SERVICES.scaleway.title,
+    hosts: [{ host: 'smtp.tem.scaleway.com', label: 'Paris' }],
+    ports: [587, 2587],
+    user: { label: m`Projekt-ID`, placeholder: '11111111-1111-1111-1111-111111111111' },
+    password: { label: m`Geheimer Schlüssel` },
+    note: m`Der Benutzer ist die ID deines Projekts, das Passwort der geheime Teil eines API-Schlüssels.`,
+    pattern: /(^|\.)tem\.(scaleway\.com|scw\.cloud)$/,
+    include: '_spf.tem.scaleway.com',
+    formerly: ['_spf.scw-tem.cloud'],
+  },
+  sparkpost: {
+    title: SERVICES.sparkpost.title,
+    hosts: [
+      { host: 'smtp.eu.sparkpostmail.com', label: m`Europa` },
+      { host: 'smtp.sparkpostmail.com', label: 'USA' },
+    ],
+    ports: [587, 2525],
+    user: { label: m`Benutzer`, value: 'SMTP_Injection' },
+    password: { label: m`API-Schlüssel` },
+    note: m`Der Benutzer heißt immer „SMTP_Injection“. Der API-Schlüssel braucht das Recht „Send via SMTP“.`,
+    pattern: /(^|\.)sparkpostmail\.com$/,
+  },
   custom: {
-    title: 'Anderer Server',
+    title: m`Anderer Server`,
     hosts: [],
     ports: [587, 25],
-    user: { label: 'Benutzer' },
-    password: { label: 'Passwort' },
-    note: 'Zum Beispiel ein zweites Mailcow oder das Relay deines Hosters.',
+    user: { label: m`Benutzer` },
+    password: { label: m`Passwort` },
+    note: m`Zum Beispiel ein zweiter Mailserver oder das Relay deines Hosters.`,
     pattern: null,
   },
 }
@@ -125,29 +151,15 @@ export function presetFor(host: string): RoutePreset | null {
 export const sesHost = (region: string) => `email-smtp.${region}.amazonaws.com`
 export const sesRegionOf = (host: string) => /^email-smtp(?:-fips)?\.([a-z0-9-]+)\.amazonaws\.com$/i.exec(host)?.[1] ?? null
 
-export const SES_REGIONS = [
-  ['eu-central-1', 'Frankfurt'],
-  ['eu-central-2', 'Zürich'],
-  ['eu-west-1', 'Irland'],
-  ['eu-west-2', 'London'],
-  ['eu-west-3', 'Paris'],
-  ['eu-north-1', 'Stockholm'],
-  ['eu-south-1', 'Mailand'],
-  ['us-east-1', 'Nord-Virginia'],
-  ['us-east-2', 'Ohio'],
-  ['us-west-1', 'Nordkalifornien'],
-  ['us-west-2', 'Oregon'],
-  ['ca-central-1', 'Kanada'],
-  ['ap-south-1', 'Mumbai'],
-  ['ap-northeast-1', 'Tokio'],
-  ['ap-northeast-2', 'Seoul'],
-  ['ap-southeast-1', 'Singapur'],
-  ['ap-southeast-2', 'Sydney'],
-  ['sa-east-1', 'São Paulo'],
-] as const
-
-export function routeTitle(host: string): string {
+export function routeTitle(host: string): Text {
   const region = sesRegionOf(host)
-  if (region) return `Amazon SES ${SES_REGIONS.find(([id]) => id === region)?.[1] ?? region}`
+  if (region) return m`Amazon SES ${SES_REGIONS.find(([id]) => id === region)?.[1] ?? region}`
   return presetFor(host)?.title ?? host
+}
+
+export function serviceOfHost(host: string | null | undefined): ServiceType | null {
+  if (!host) return null
+  if (/(^|\.)(amazonaws|amazonses)\.com$/i.test(host)) return 'ses'
+  const id = presetIdFor(host)
+  return id === 'custom' ? null : id
 }

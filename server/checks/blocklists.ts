@@ -1,3 +1,4 @@
+import { m } from '../../shared/speech.ts'
 import type { ListingResult, ListingTarget } from '../../shared/types.ts'
 import { describeError } from '../lib/http.ts'
 import { reverseName } from '../lib/net.ts'
@@ -19,27 +20,27 @@ interface Blocklist {
 const SPAMHAUS_REFUSED = ['127.255.255.252', '127.255.255.254', '127.255.255.255']
 
 const ZEN_REASONS: Record<string, string> = {
-  '127.0.0.2': 'SBL: bekannte Spam-Quelle',
-  '127.0.0.3': 'CSS: auffälliger Versand',
-  '127.0.0.4': 'XBL: gekapertes System',
-  '127.0.0.5': 'XBL: gekapertes System',
-  '127.0.0.6': 'XBL: gekapertes System',
-  '127.0.0.7': 'XBL: gekapertes System',
-  '127.0.0.9': 'DROP: gekapertes Netz',
-  '127.0.0.10': 'PBL: Einwahl-Adresse, laut Hoster kein Mailserver',
-  '127.0.0.11': 'PBL: Einwahl-Adresse, laut Spamhaus kein Mailserver',
+  '127.0.0.2': m`SBL: bekannte Spam-Quelle`,
+  '127.0.0.3': m`CSS: auffälliger Versand`,
+  '127.0.0.4': m`XBL: gekapertes System`,
+  '127.0.0.5': m`XBL: gekapertes System`,
+  '127.0.0.6': m`XBL: gekapertes System`,
+  '127.0.0.7': m`XBL: gekapertes System`,
+  '127.0.0.9': m`DROP: gekapertes Netz`,
+  '127.0.0.10': m`PBL: Einwahl-Adresse, laut Hoster kein Mailserver`,
+  '127.0.0.11': m`PBL: Einwahl-Adresse, laut Spamhaus kein Mailserver`,
 }
 
 const DBL_REASONS: Record<string, string> = {
-  '127.0.1.2': 'Spam-Domain',
-  '127.0.1.4': 'Phishing-Domain',
-  '127.0.1.5': 'Schadsoftware-Domain',
-  '127.0.1.6': 'Botnetz-Domain',
-  '127.0.1.102': 'Missbrauchte Domain (Spam)',
-  '127.0.1.103': 'Missbrauchte Weiterleitung',
-  '127.0.1.104': 'Missbrauchte Domain (Phishing)',
-  '127.0.1.105': 'Missbrauchte Domain (Schadsoftware)',
-  '127.0.1.106': 'Missbrauchte Domain (Botnetz)',
+  '127.0.1.2': m`Spam-Domain`,
+  '127.0.1.4': m`Phishing-Domain`,
+  '127.0.1.5': m`Schadsoftware-Domain`,
+  '127.0.1.6': m`Botnetz-Domain`,
+  '127.0.1.102': m`Missbrauchte Domain (Spam)`,
+  '127.0.1.103': m`Missbrauchte Weiterleitung`,
+  '127.0.1.104': m`Missbrauchte Domain (Phishing)`,
+  '127.0.1.105': m`Missbrauchte Domain (Schadsoftware)`,
+  '127.0.1.106': m`Missbrauchte Domain (Botnetz)`,
 }
 
 export function blocklists(spamhausKey: string): Blocklist[] {
@@ -135,7 +136,7 @@ export function blocklists(spamhausKey: string): Blocklist[] {
       ...plain,
       refused: ['127.0.0.1'],
       mask: true,
-      reasons: { 8: 'Phishing', 16: 'Schadsoftware', 64: 'Missbrauch', 128: 'Gehackte Seite' },
+      reasons: { 8: m`Phishing`, 16: m`Schadsoftware`, 64: m`Missbrauch`, 128: m`Gehackte Seite` },
     },
     {
       id: 'uribl',
@@ -146,7 +147,7 @@ export function blocklists(spamhausKey: string): Blocklist[] {
       ...plain,
       refused: ['127.0.0.1'],
       mask: true,
-      reasons: { 2: 'Schwarze Liste', 4: 'Graue Liste', 8: 'Rote Liste' },
+      reasons: { 2: m`Schwarze Liste`, 4: m`Graue Liste`, 8: m`Rote Liste` },
     },
   ]
 }
@@ -187,15 +188,15 @@ export class BlocklistChecker {
       const answers = await this.#net.lookup('A', `${list.kind === 'ip' ? reverseName(target) : target}.${list.zone}`)
       const refused = answers.find((code) => list.refused.includes(code))
       if (refused)
-        return { ...base, state: 'refused', code: refused, reason: 'Die Liste beantwortet Abfragen über deinen DNS-Server nicht' }
+        return { ...base, state: 'refused', code: refused, reason: m`Die Liste beantwortet Abfragen über deinen DNS-Server nicht` }
       const hit = answers.find((code) => code.startsWith('127.'))
       if (hit && (await this.#listsEverything(list)))
-        return { ...base, state: 'error', reason: 'Die Liste meldet jede Adresse und ist vermutlich abgeschaltet' }
+        return { ...base, state: 'error', reason: m`Die Liste meldet jede Adresse und ist vermutlich abgeschaltet` }
       if (hit) return { ...base, state: 'listed', code: hit, reason: reasonOf(list, hit) }
-      if (answers.length > 0) return { ...base, state: 'error', reason: 'Unerwartete Antwort der Liste' }
+      if (answers.length > 0) return { ...base, state: 'error', reason: m`Unerwartete Antwort der Liste` }
       const alive = await this.#probe(list)
-      if (alive === 'refused') return { ...base, state: 'refused', reason: 'Die Liste beantwortet Abfragen über deinen DNS-Server nicht' }
-      if (alive === 'silent') return { ...base, state: 'error', reason: 'Die Liste antwortet nicht auf ihren Testeintrag' }
+      if (alive === 'refused') return { ...base, state: 'refused', reason: m`Die Liste beantwortet Abfragen über deinen DNS-Server nicht` }
+      if (alive === 'silent') return { ...base, state: 'error', reason: m`Die Liste antwortet nicht auf ihren Testeintrag` }
       return { ...base, state: 'clean' }
     } catch (error) {
       return { ...base, state: 'error', reason: describeError(error) }

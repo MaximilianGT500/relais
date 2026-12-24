@@ -1,16 +1,18 @@
+import { m, packText, type Text } from '../../shared/speech.ts'
 import type { SourceStatus } from '../../shared/types.ts'
 import type { Bus } from '../lib/bus.ts'
 import { describeError } from '../lib/http.ts'
 import { logger } from '../lib/log.ts'
 
-const log = logger('quelle')
+const log = logger(m`quelle`)
 
 export interface Job {
   id: string
-  title: string
+  title: Text
   group: SourceStatus['group']
+  offered?: () => boolean
   every: () => number | null
-  run: (signal: AbortSignal) => Promise<string | void>
+  run: (signal: AbortSignal) => Promise<Text | void>
   timeout?: number
 }
 
@@ -21,8 +23,8 @@ interface State {
   lastRunAt: number | null
   lastOkAt: number | null
   lastErrorAt: number | null
-  lastError: string | null
-  note: string | null
+  lastError: Text | null
+  note: Text | null
   durationMs: number | null
   nextAt: number | null
   failures: number
@@ -52,6 +54,15 @@ export class Scheduler {
       nextAt: null,
       failures: 0,
     })
+    if (this.#active) this.#schedule(this.#jobs.get(job.id)!, 100)
+  }
+
+  remove(prefix: string) {
+    for (const [id, state] of this.#jobs) {
+      if (!id.startsWith(prefix)) continue
+      if (state.timer) clearTimeout(state.timer)
+      this.#jobs.delete(id)
+    }
   }
 
   start() {
@@ -97,7 +108,11 @@ export class Scheduler {
   }
 
   status(): SourceStatus[] {
-    return [...this.#jobs.values()].map((state) => this.#describe(state))
+    return [...this.#jobs.values()].filter(({ job }) => job.offered?.() ?? true).map((state) => this.#describe(state))
+  }
+
+  #pause(state: State): number | null {
+    return (state.job.offered?.() ?? true) ? state.job.every() : null
   }
 
   #describe(state: State): SourceStatus {
@@ -105,7 +120,7 @@ export class Scheduler {
       id: state.job.id,
       title: state.job.title,
       group: state.job.group,
-      enabled: state.job.every() !== null,
+      enabled: this.#pause(state) !== null,
       running: state.running !== null,
       ok: state.lastError === null,
       lastRunAt: state.lastRunAt,
@@ -120,7 +135,7 @@ export class Scheduler {
   }
 
   #schedule(state: State, delay: number) {
-    if (!this.#active) return
+    if (!this.#active || this.#jobs.get(state.job.id) !== state) return
     if (state.timer) clearTimeout(state.timer)
     state.nextAt = Date.now() + delay
     state.timer = setTimeout(() => {
@@ -132,7 +147,7 @@ export class Scheduler {
 
   #execute(state: State): Promise<void> {
     if (state.running) return state.running
-    if (state.job.every() === null) {
+    if (this.#pause(state) === null) {
       state.nextAt = null
       state.lastError = null
       this.#schedule(state, 30_000)
@@ -140,7 +155,7 @@ export class Scheduler {
     }
     state.running = this.#attempt(state).finally(() => {
       state.running = null
-      const every = state.job.every()
+      const every = this.#pause(state)
       const pause = every === null ? 30_000 : Math.min(every * 2 ** Math.min(state.failures, 6), Math.max(every, 300_000))
       this.#schedule(state, pause)
     })
@@ -149,7 +164,7 @@ export class Scheduler {
 
   async #attempt(state: State) {
     const started = performance.now()
-    const before = state.lastError
+    const before = packText(state.lastError)
     state.lastRunAt = Date.now()
     try {
       const signal = AbortSignal.any([this.#abort.signal, AbortSignal.timeout(state.job.timeout ?? 120_000)])
@@ -163,7 +178,7 @@ export class Scheduler {
       state.lastError = describeError(error)
       state.lastErrorAt = Date.now()
       state.failures++
-      if (before !== state.lastError) log.warn(`${state.job.title}: ${state.lastError}`)
+      if (before !== packText(state.lastError)) log.warn(m`${state.job.title}: ${state.lastError}`)
     } finally {
       state.durationMs = Math.round(performance.now() - started)
       if ((before === null) !== (state.lastError === null)) this.#bus.emit('source', { id: state.job.id, ok: state.lastError === null })

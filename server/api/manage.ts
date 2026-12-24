@@ -2,22 +2,22 @@ import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { DNS_PROVIDERS, isDnsProvider } from '../../shared/dns.ts'
+import { Problem } from '../../shared/problem.ts'
 import { isHost, isIp4, isUnder, type RecordEdit } from '../../shared/records.ts'
-import { isRoutePreset, routeTitle, ROUTE_PRESETS, sesHost, sesRegionOf } from '../../shared/routes.ts'
-import type { Mailbox, MailDomain, MailRoute, SesIdentity } from '../../shared/types.ts'
+import { isRoutePreset, routeTitle, ROUTE_PRESETS, serviceOfHost } from '../../shared/routes.ts'
+import { m } from '../../shared/speech.ts'
+import type { Mailbox, MailDomain, MailRoute } from '../../shared/types.ts'
 import type { Context } from '../context.ts'
 import { DnsConflict } from '../dns/service.ts'
-import { plural } from '../lib/format.ts'
+import { joined, plural } from '../lib/format.ts'
 import { InputError, describeError } from '../lib/http.ts'
 import { logger } from '../lib/log.ts'
 import { checkDomain, checkServer, mailHostname } from '../sources/jobs-checks.ts'
-import { aliasesSnapshot, ownDomains, refreshDirectory, routesSnapshot } from '../sources/jobs-mailcow.ts'
-import { refreshIdentities } from '../sources/jobs-ses.ts'
-import { body, idOf, type Audit, type Env } from './common.ts'
+import { aliasesSnapshot, ownDomains, refreshDirectory, routesSnapshot } from '../mail/directory.ts'
+import { Refused, body, failure, idOf, type Audit, type Env } from './common.ts'
 import * as query from './queries.ts'
 
 const log = logger('api')
-const MB = 1_048_576
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const edit = z.object({
@@ -34,9 +34,15 @@ const edit = z.object({
   ttl: z.number().int().min(0).max(604_800).nullable().optional(),
   proxied: z.boolean().optional(),
 })
-const edits = z.array(edit).min(1, 'Keine Änderung angegeben').max(60)
+const edits = z
+  .array(edit)
+  .min(1, m`Keine Änderung angegeben`)
+  .max(60)
 
-const emailAddress = z.email('Das ist keine gültige Adresse').max(254).toLowerCase()
+const emailAddress = z
+  .email(m`Das ist keine gültige Adresse`)
+  .max(254)
+  .toLowerCase()
 const protocol = z.enum(['imap', 'pop3', 'smtp', 'sieve', 'eas', 'dav'])
 const limit = z.object({ value: z.number().int().min(1).max(1_000_000), frame: z.enum(['s', 'm', 'h', 'd']) }).nullable()
 
@@ -65,80 +71,76 @@ const alias = z.object({
   target: z.enum(['forward', 'discard', 'spam', 'ham']),
   active: z.boolean(),
   senderAllowed: z.boolean(),
-  comment: z.string().trim().max(160, 'Der Kommentar darf höchstens 160 Zeichen haben'),
+  comment: z
+    .string()
+    .trim()
+    .max(160, m`Der Kommentar darf höchstens 160 Zeichen haben`),
 })
 
 const server = z
   .string()
   .trim()
   .toLowerCase()
-  .refine((value) => isHost(value) || isIp4(value), 'Der Server muss ein Hostname oder eine IPv4-Adresse sein')
-const port = z
-  .number()
-  .int()
-  .min(1)
-  .max(65535)
-  .refine((value) => value !== 465 && value !== 2465, 'Mailcow verbindet sich nur mit STARTTLS. Nimm Port 587.')
+  .refine((value) => isHost(value) || isIp4(value), m`Der Server muss ein Hostname oder eine IPv4-Adresse sein`)
+const port = z.number().int().min(1).max(65535)
+const IMPLICIT_TLS = new Set([465, 2465])
 
-class RouteRisk extends Error {
-  readonly domain: string
-  readonly known: boolean
+class RouteRisk extends Problem {
+  readonly risk: { domain: string; known: boolean; service: number }
 
-  constructor(domain: string, known: boolean) {
+  constructor(domain: string, known: boolean, service: { id: number; name: string }) {
     super(
       known
-        ? `Amazon SES hat ${domain} noch nicht bestätigt und lehnt E-Mails dieser Domain ab. Sie kämen mit einem Fehler zurück.`
-        : `Amazon SES kennt ${domain} noch nicht und lehnt E-Mails dieser Domain ab. Sie kämen mit einem Fehler zurück.`,
+        ? m`${service.name} hat ${domain} noch nicht bestätigt und lehnt E-Mails dieser Domain ab. Sie kämen mit einem Fehler zurück.`
+        : m`${service.name} kennt ${domain} noch nicht und lehnt E-Mails dieser Domain ab. Sie kämen mit einem Fehler zurück.`,
     )
-    this.domain = domain
-    this.known = known
+    this.risk = { domain, known, service: service.id }
   }
 }
 
 export function manageApi(ctx: Context, audit: Audit) {
   const api = new Hono<Env>()
-  const mailcow = () => ctx.clients().mailcow
+  const mail = () => ctx.clients().mail
+  const checkPort = (value: number | undefined) => {
+    if (value !== undefined && IMPLICIT_TLS.has(value) && mail().kind === 'mailcow')
+      throw new InputError(m`Mailcow verbindet sich nur mit STARTTLS. Nimm Port 587.`)
+  }
   const reload = () =>
-    refreshDirectory(ctx).catch((error: unknown) => log.warn(`Mailcow neu einlesen nach einer Änderung: ${describeError(error)}`))
-  const reloadIdentities = () =>
-    refreshIdentities(ctx).catch((error: unknown) => log.warn(`SES neu einlesen nach einer Änderung: ${describeError(error)}`))
+    refreshDirectory(ctx).catch((error: unknown) => log.warn(m`Mailserver neu einlesen nach einer Änderung: ${describeError(error)}`))
 
   api.onError((error, c) => {
-    if (error instanceof DnsConflict) return c.json({ error: error.message, previews: error.previews }, 409)
-    if (error instanceof RouteRisk) return c.json({ error: error.message, risk: { domain: error.domain, known: error.known } }, 409)
+    if (error instanceof DnsConflict) return c.json({ ...failure(error.text), previews: error.previews }, 409)
+    if (error instanceof RouteRisk) return c.json({ ...failure(error.text), risk: error.risk }, 409)
     throw error
   })
 
   const knownDomain = (name: string) => {
-    if (!ownDomains(ctx).includes(name)) throw new HTTPException(404, { message: 'Domain ist nicht eingetragen' })
+    if (!ownDomains(ctx).includes(name)) throw new HTTPException(404, { message: m`Domain ist nicht eingetragen` })
     return name
   }
   const mailDomain = (name: string): MailDomain => {
     const found = (ctx.snapshots.data<MailDomain[]>('domains') ?? []).find((domain) => domain.name === name)
-    if (!found) throw new HTTPException(404, { message: 'Diese Domain gibt es in Mailcow nicht' })
+    if (!found) throw new Refused(404, m`Diese Domain gibt es in ${mail().title} nicht`)
     return found
   }
   const mailboxOf = (address: string): Mailbox => {
     const found = (ctx.snapshots.data<Mailbox[]>('mailboxes') ?? []).find((box) => box.address === address)
-    if (!found) throw new HTTPException(404, { message: 'Dieses Postfach gibt es nicht mehr' })
+    if (!found) throw new HTTPException(404, { message: m`Dieses Postfach gibt es nicht mehr` })
     return found
   }
   const routeOf = (id: number): MailRoute => {
     const found = routesSnapshot(ctx).find((route) => route.id === id)
-    if (!found) throw new HTTPException(404, { message: 'Diesen Versandweg gibt es nicht mehr' })
+    if (!found) throw new HTTPException(404, { message: m`Diesen Versandweg gibt es nicht mehr` })
     return found
   }
-  const routeName = (id: number | null) => (id ? routeTitle(routeOf(id).host) : 'Direkt')
+  const routeName = (id: number | null) => (id ? routeTitle(routeOf(id).host) : m`Direkt`)
   const checkRoute = (id: number | undefined, senders: string[], force: boolean) => {
     if (!id) return
     const { host } = routeOf(id)
-    const { ses } = ctx.clients()
-    const identities = ctx.snapshots.data<SesIdentity[]>('ses.identities')
-    if (force || !identities || !ses.configured || sesRegionOf(host) !== ses.region) return
+    if (force) return
     for (const sender of senders) {
-      const domain = sender.split('@').at(-1)!
-      const matching = identities.filter((identity) => identity.name.toLowerCase() === sender || isUnder(domain, identity.name))
-      if (!matching.some((identity) => identity.verified)) throw new RouteRisk(domain, matching.length > 0)
+      const found = ctx.services.standing(host, sender)
+      if (found && found.state !== 'verified') throw new RouteRisk(sender.split('@').at(-1)!, found.state === 'pending', found.service)
     }
   }
 
@@ -147,18 +149,19 @@ export function manageApi(ctx: Context, audit: Audit) {
       names.some((name) => isUnder(name, domain) || isUnder(domain, name) || name.startsWith(`${domain}.`)),
     )
     const host = mailHostname(ctx)
-    await Promise.all([...own.map((domain) => checkDomain(ctx, domain)), ...(host && names.includes(host) ? [checkServer(ctx)] : [])])
+    await Promise.all([...own.map((domain) => checkDomain(ctx, domain)), ...(host && names.includes(host) ? [await checkServer(ctx)] : [])])
   }
 
-  api.get('/domains', (c) => c.json(query.domainOverview(ctx)))
+  api.get('/domains', async (c) => c.json(await query.domainOverview(ctx)))
 
   api.post('/domains/:domain/dkim', async (c) => {
     const domain = knownDomain(c.req.param('domain'))
     const input = await body(c, z.object({ replace: z.boolean().default(false) }))
-    const before = mailDomain(domain).dkim?.selector ?? null
-    if (before && !input.replace) throw new InputError('Mailcow hat für diese Domain schon einen Schlüssel')
-    const selector = await mailcow().createDkim(domain, before)
-    audit(c, before ? 'DKIM-Schlüssel ersetzt' : 'DKIM-Schlüssel angelegt', `${domain}, Selektor ${selector}, 2048 Bit`)
+    const before = mailDomain(domain).dkim[0]?.selector ?? null
+    if (before && !(input.replace && mail().features.includes('dkim_replace')))
+      throw new InputError(m`${mail().title} hat für diese Domain schon einen Schlüssel`)
+    const selector = await mail().createDkim(domain, before)
+    await audit(c, before ? m`DKIM-Schlüssel ersetzt` : m`DKIM-Schlüssel angelegt`, m`${domain}, Selektor ${selector}`)
     await refreshDirectory(ctx)
     const report = await checkDomain(ctx, domain)
     const records = report.checks.find((entry) => entry.id === 'dkim')?.records ?? []
@@ -169,10 +172,11 @@ export function manageApi(ctx: Context, audit: Audit) {
     const domain = knownDomain(c.req.param('domain'))
     const input = await body(c, z.object({ mode: z.enum(['testing', 'enforce']) }))
     const host = mailHostname(ctx)
-    if (!host) throw new InputError('Trage zuerst in den Einstellungen den Hostnamen des Mailservers ein')
+    if (!host) throw new InputError(m`Trage zuerst in den Einstellungen den Hostnamen des Mailservers ein`)
     mailDomain(domain)
-    await mailcow().setMtaSts(domain, host, input.mode)
-    audit(c, 'MTA-STS eingerichtet', `${domain}, ${input.mode === 'enforce' ? 'erzwingen' : 'Testmodus'}`)
+    if (!mail().setMtaSts) throw new InputError(m`${mail().title} richtet MTA-STS selbst ein`)
+    await mail().setMtaSts!(domain, host, input.mode)
+    await audit(c, m`MTA-STS eingerichtet`, input.mode === 'enforce' ? m`${domain}, erzwingen` : m`${domain}, Testmodus`)
     const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14)
     const wanted: RecordEdit[] = [
       { type: 'CNAME', name: `mta-sts.${domain}`, remove: { prefix: '' }, add: [host], proxied: false },
@@ -182,12 +186,12 @@ export function manageApi(ctx: Context, audit: Audit) {
   })
 
   api.get('/dns/accounts', (c) => {
-    if (c.get('user').role !== 'admin') throw new HTTPException(403, { message: 'Dafür brauchst du Admin-Rechte' })
+    if (c.get('user').role !== 'admin') throw new HTTPException(403, { message: m`Dafür brauchst du Admin-Rechte` })
     return c.json({ accounts: ctx.dns.accounts() })
   })
 
   const account = z.object({
-    provider: z.string().refine(isDnsProvider, 'Unbekannter Anbieter'),
+    provider: z.string().refine(isDnsProvider, m`Unbekannter Anbieter`),
     name: z.string().trim().max(60).default(''),
     config: z.record(z.string(), z.string().max(2000)),
   })
@@ -199,19 +203,19 @@ export function manageApi(ctx: Context, audit: Audit) {
   api.post('/dns/accounts', async (c) => {
     const input = await body(c, account)
     const saved = await saveAccount(null, input)
-    audit(c, 'DNS-Anbieter verbunden', saved?.name ?? DNS_PROVIDERS[input.provider].title)
+    await audit(c, m`DNS-Anbieter verbunden`, saved?.name ?? DNS_PROVIDERS[input.provider].title)
     return c.json(saved)
   })
   api.put('/dns/accounts/:id', async (c) => {
     const input = await body(c, account)
     const saved = await saveAccount(idOf(c), input)
-    audit(c, 'DNS-Anbieter geändert', saved?.name ?? '')
+    await audit(c, m`DNS-Anbieter geändert`, saved?.name ?? '')
     return c.json(saved)
   })
-  api.delete('/dns/accounts/:id', (c) => {
-    const name = ctx.dns.remove(idOf(c))
-    if (name === null) return c.json({ error: 'Diese Verbindung gibt es nicht mehr' }, 404)
-    audit(c, 'DNS-Anbieter getrennt', name)
+  api.delete('/dns/accounts/:id', async (c) => {
+    const name = await ctx.dns.remove(idOf(c))
+    if (name === null) return c.json({ error: m`Diese Verbindung gibt es nicht mehr` }, 404)
+    await audit(c, m`DNS-Anbieter getrennt`, name)
     return c.json({ ok: true })
   })
 
@@ -233,8 +237,13 @@ export function manageApi(ctx: Context, audit: Audit) {
     const changes = previews.flatMap((preview) => preview.changes)
     for (const preview of previews)
       for (const change of preview.changes) {
-        const action = change.after.length === 0 ? 'gelöscht' : change.before.length === 0 ? 'angelegt' : 'geändert'
-        audit(c, `DNS-Eintrag ${action}`, `${change.type} ${change.name} bei ${preview.account.name}`)
+        const action =
+          change.after.length === 0
+            ? m`DNS-Eintrag gelöscht`
+            : change.before.length === 0
+              ? m`DNS-Eintrag angelegt`
+              : m`DNS-Eintrag geändert`
+        await audit(c, action, m`${change.type} ${change.name} bei ${preview.account.name}`)
       }
     if (changes.length > 0) {
       await pause(ctx.config.DEMO ? 0 : 1200)
@@ -243,22 +252,25 @@ export function manageApi(ctx: Context, audit: Audit) {
     return c.json({ changes: changes.length })
   })
 
-  api.get('/mailboxes', (c) => c.json(query.mailboxOverview(ctx)))
+  api.get('/mailboxes', async (c) => c.json(await query.mailboxOverview(ctx)))
 
   api.post('/mailboxes', async (c) => {
     const input = await body(
       c,
       mailbox.extend({
         address: emailAddress,
-        password: z.string().min(1, 'Das Passwort fehlt').max(500),
+        password: z
+          .string()
+          .min(1, m`Das Passwort fehlt`)
+          .max(500),
         force: z.boolean().default(false),
       }),
     )
     const { address, force, ...draft } = input
     mailDomain(address.split('@')[1]!)
     checkRoute(draft.route, [address], force)
-    await mailcow().addMailbox(address, draft)
-    audit(c, 'Postfach angelegt', address)
+    await mail().addMailbox(address, draft)
+    await audit(c, m`Postfach angelegt`, address)
     await reload()
     return c.json({ ok: true })
   })
@@ -268,86 +280,86 @@ export function manageApi(ctx: Context, audit: Audit) {
     const { force = false, ...input } = await body(c, mailbox.partial())
     checkRoute(input.route, [box.address], force)
     if (input.quota !== undefined && input.quota > 0 && input.quota < box.used)
-      throw new InputError(`Das Postfach belegt schon ${Math.ceil(box.used / MB).toLocaleString('de-DE')} MB`)
-    await mailcow().editMailbox(box.address, input)
+      throw new InputError(m`Das Postfach belegt schon ${{ bytes: box.used }}`)
+    await mail().editMailbox(box.address, input)
     const parts = [
-      input.password ? 'neues Passwort' : null,
-      input.active === undefined || input.active === box.active ? null : input.active ? 'eingeschaltet' : 'ausgeschaltet',
-      input.route === undefined || (input.route || null) === box.route ? null : `Versandweg ${routeName(input.route || null)}`,
+      input.password ? m`neues Passwort` : null,
+      input.active === undefined || input.active === box.active ? null : input.active ? m`eingeschaltet` : m`ausgeschaltet`,
+      input.route === undefined || (input.route || null) === box.route ? null : m`Versandweg ${routeName(input.route || null)}`,
     ].filter(Boolean)
-    audit(c, 'Postfach geändert', [box.address, ...parts].join(', '))
+    await audit(c, m`Postfach geändert`, joined([box.address, ...parts]))
     await reload()
     return c.json({ ok: true })
   })
 
   api.delete('/mailboxes/:address', async (c) => {
     const box = mailboxOf(c.req.param('address').toLowerCase())
-    await mailcow().deleteMailbox(box.address)
-    audit(c, 'Postfach gelöscht', `${box.address}, ${plural(box.messages, 'Nachricht', 'Nachrichten')}`)
+    await mail().deleteMailbox(box.address)
+    await audit(c, m`Postfach gelöscht`, m`${box.address}, ${plural(box.messages, m`Nachricht`, m`Nachrichten`)}`)
     await reload()
     return c.json({ ok: true })
   })
 
   const checkAlias = (input: z.output<typeof alias>) => {
     mailDomain(input.address.split('@')[1]!)
-    if (input.target === 'forward' && input.goto.length === 0) throw new InputError('Das Ziel fehlt')
+    if (input.target === 'forward' && input.goto.length === 0) throw new InputError(m`Das Ziel fehlt`)
     return input
   }
   api.post('/aliases', async (c) => {
     const input = checkAlias(await body(c, alias))
-    await mailcow().addAlias(input)
-    audit(c, 'Alias angelegt', input.address)
+    await mail().addAlias(input)
+    await audit(c, m`Alias angelegt`, input.address)
     await reload()
     return c.json({ ok: true })
   })
   const aliasOf = (id: number) => {
     const found = aliasesSnapshot(ctx).find((entry) => entry.id === id)
-    if (!found) throw new HTTPException(404, { message: 'Diesen Alias gibt es nicht mehr' })
-    if (found.group) throw new InputError('Diesen Alias verwaltet eine Gruppe in Mailcow')
+    if (!found) throw new HTTPException(404, { message: m`Diesen Alias gibt es nicht mehr` })
+    if (found.group) throw new InputError(m`Diesen Alias verwaltet eine Gruppe in ${mail().title}`)
     return found
   }
   api.put('/aliases/:id', async (c) => {
     const known = aliasOf(idOf(c))
     const input = checkAlias(await body(c, alias))
-    await mailcow().editAlias(known.id, input)
-    audit(c, 'Alias geändert', known.address === input.address ? input.address : `${known.address} zu ${input.address}`)
+    await mail().editAlias(known.id, input)
+    await audit(c, m`Alias geändert`, known.address === input.address ? input.address : m`${known.address} zu ${input.address}`)
     await reload()
     return c.json({ ok: true })
   })
   api.delete('/aliases/:id', async (c) => {
     const known = aliasOf(idOf(c))
-    await mailcow().deleteAlias(known.id)
-    audit(c, 'Alias gelöscht', known.address)
+    await mail().deleteAlias(known.id)
+    await audit(c, m`Alias gelöscht`, known.address)
     await reload()
     return c.json({ ok: true })
   })
 
-  api.get('/routes', (c) => c.json(query.routeOverview(ctx)))
+  api.get('/routes', async (c) => c.json(await query.routeOverview(ctx)))
 
   api.post('/routes', async (c) => {
     const input = await body(
       c,
       z.object({
-        preset: z.string().refine(isRoutePreset, 'Unbekannter Dienst'),
+        preset: z.string().refine(isRoutePreset, m`Unbekannter Dienst`),
         host: server,
         port,
         user: z.string().trim().max(500).default(''),
         password: z.string().max(2000).default(''),
-        stored: z.boolean().default(false),
+        stored: z.number().int().nullable().default(null),
       }),
     )
     let { user, password } = input
-    const region = sesRegionOf(input.host)
-    if (input.stored) {
-      if (input.preset !== 'ses' || !region || input.host !== sesHost(region))
-        throw new InputError('Der gespeicherte Zugang passt nur zu Amazon SES')
-      if (!ctx.clients().ses.configured) throw new InputError('Amazon SES ist noch nicht verbunden')
-      ;({ user, password } = ctx.clients().ses.smtpLogin(region))
-    } else if (ROUTE_PRESETS[input.preset].pattern && (!user || !password)) throw new InputError('Benutzer und Passwort fehlen')
+    if (input.stored !== null) {
+      const service = ctx.services.find(input.stored)
+      const login = serviceOfHost(input.host) === service.type ? service.driver.smtpLogin?.(input.host) : null
+      if (!login) throw new InputError(m`Der gespeicherte Zugang von ${service.name} passt nicht zu ${input.host}`)
+      ;({ user, password } = login)
+    } else if (ROUTE_PRESETS[input.preset].pattern && (!user || !password)) throw new InputError(m`Benutzer und Passwort fehlen`)
+    checkPort(input.port)
     const same = routesSnapshot(ctx).some((route) => route.host === input.host && route.port === input.port && route.user === user)
-    if (same) throw new InputError('Diesen Versandweg gibt es schon')
-    const id = await mailcow().addRoute({ host: input.host, port: input.port, user, password })
-    audit(c, 'Versandweg angelegt', `${routeTitle(input.host)}, ${input.host}:${input.port}`)
+    if (same) throw new InputError(m`Diesen Versandweg gibt es schon`)
+    const id = await mail().addRoute({ host: input.host, port: input.port, user, password })
+    await audit(c, m`Versandweg angelegt`, m`${routeTitle(input.host)}, ${`${input.host}:${input.port}`}`)
     await reload()
     return c.json({ id })
   })
@@ -364,9 +376,11 @@ export function manageApi(ctx: Context, audit: Audit) {
         active: z.boolean().optional(),
       }),
     )
-    await mailcow().editRoute(known.id, { ...input, host: input.host ?? known.host, port: input.port ?? known.port })
-    const switched = input.active === undefined || input.active === known.active ? '' : input.active ? ', eingeschaltet' : ', ausgeschaltet'
-    audit(c, 'Versandweg geändert', `${routeTitle(input.host ?? known.host)}${switched}`)
+    checkPort(input.port)
+    await mail().editRoute(known.id, { ...input, host: input.host ?? known.host, port: input.port ?? known.port })
+    const title = routeTitle(input.host ?? known.host)
+    const switched = input.active === undefined || input.active === known.active ? null : input.active
+    await audit(c, m`Versandweg geändert`, switched === null ? title : switched ? m`${title}, eingeschaltet` : m`${title}, ausgeschaltet`)
     await reload()
     return c.json({ ok: true })
   })
@@ -374,9 +388,9 @@ export function manageApi(ctx: Context, audit: Audit) {
   api.delete('/routes/:id', async (c) => {
     const known = routeOf(idOf(c))
     const boxes = (ctx.snapshots.data<Mailbox[]>('mailboxes') ?? []).filter((box) => box.route === known.id).map((box) => box.address)
-    if (boxes.length > 0) await mailcow().assignMailboxes(boxes, 0)
-    await mailcow().deleteRoute(known.id)
-    audit(c, 'Versandweg gelöscht', `${routeTitle(known.host)}, ${known.host}:${known.port}`)
+    if (boxes.length > 0) await mail().assignMailboxes(boxes, 0)
+    await mail().deleteRoute(known.id)
+    await audit(c, m`Versandweg gelöscht`, m`${routeTitle(known.host)}, ${`${known.host}:${known.port}`}`)
     await reload()
     return c.json({ ok: true })
   })
@@ -384,8 +398,9 @@ export function manageApi(ctx: Context, audit: Audit) {
   api.post('/routes/:id/test', async (c) => {
     const known = routeOf(idOf(c))
     const input = await body(c, z.object({ from: emailAddress, to: emailAddress }))
-    const result = await mailcow().testRoute(known.id, input.from, input.to)
-    audit(c, 'Versandweg getestet', `${routeTitle(known.host)}, von ${input.from} an ${input.to}`)
+    if (!mail().testRoute) throw new InputError(m`${mail().title} kann Versandwege nicht testen`)
+    const result = await mail().testRoute!(known.id, input.from, input.to)
+    await audit(c, m`Versandweg getestet`, m`${routeTitle(known.host)}, von ${input.from} an ${input.to}`)
     return c.json(result)
   })
 
@@ -401,48 +416,15 @@ export function manageApi(ctx: Context, audit: Audit) {
     )
     checkRoute(input.route, [...(input.domain ? [mailDomain(input.domain).name] : []), ...input.mailboxes], input.force)
     if (input.domain) {
-      await mailcow().assignDomain(mailDomain(input.domain).name, input.route)
-      audit(c, 'Versandweg zugeordnet', `${input.domain}: ${routeName(input.route || null)}`)
+      await mail().assignDomain(mailDomain(input.domain).name, input.route)
+      await audit(c, m`Versandweg zugeordnet`, m`${input.domain}: ${routeName(input.route || null)}`)
     }
     if (input.mailboxes.length > 0) {
       const addresses = input.mailboxes.map((address) => mailboxOf(address).address)
-      await mailcow().assignMailboxes(addresses, input.route)
-      audit(c, 'Versandweg zugeordnet', `${addresses.join(', ')}: ${input.route ? routeName(input.route) : 'wie die Domain'}`)
+      await mail().assignMailboxes(addresses, input.route)
+      await audit(c, m`Versandweg zugeordnet`, m`${addresses.join(', ')}: ${input.route ? routeName(input.route) : m`wie die Domain`}`)
     }
     await reload()
-    return c.json({ ok: true })
-  })
-
-  const mailFrom = z.string().trim().toLowerCase().refine(isHost, 'Das ist kein gültiger Hostname').nullable()
-  const checkMailFrom = (domain: string, value: string | null) => {
-    if (value && (value === domain || !isUnder(value, domain))) throw new InputError(`MAIL FROM muss eine Subdomain von ${domain} sein`)
-    return value
-  }
-  api.post('/ses/domains', async (c) => {
-    const input = await body(
-      c,
-      z.object({
-        domain: z.string().trim().toLowerCase().refine(isHost, 'Das ist keine gültige Domain'),
-        mailFrom: mailFrom.default(null),
-      }),
-    )
-    await ctx.clients().ses.addDomain(input.domain, checkMailFrom(input.domain, input.mailFrom))
-    audit(c, 'SES-Domain angelegt', input.domain)
-    await reloadIdentities()
-    if (ownDomains(ctx).includes(input.domain)) await checkDomain(ctx, input.domain)
-    return c.json({ ok: true })
-  })
-  api.put('/ses/domains/:domain', async (c) => {
-    const domain = c.req.param('domain').toLowerCase()
-    const input = await body(c, z.object({ mailFrom }))
-    await ctx.clients().ses.setMailFrom(domain, checkMailFrom(domain, input.mailFrom))
-    audit(c, 'SES-Domain geändert', `${domain}, MAIL FROM ${input.mailFrom ?? 'entfernt'}`)
-    await reloadIdentities()
-    if (ownDomains(ctx).includes(domain)) await checkDomain(ctx, domain)
-    return c.json({ ok: true })
-  })
-  api.post('/ses/domains/refresh', async (c) => {
-    await refreshIdentities(ctx)
     return c.json({ ok: true })
   })
 

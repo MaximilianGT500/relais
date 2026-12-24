@@ -1,20 +1,28 @@
 import { Table2, ChartColumn } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { DAY, HOUR, MINUTE, count, dateShort, dayTitle, time } from '../lib/format.ts'
+import { count, dateShort, DAY, dayTitle, HOUR, MINUTE, parts, time } from '../lib/format.ts'
+import { t } from '../lib/i18n.ts'
 import { Button, Tip } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 
 export const TONES = {
-  bright: '#f5f5f5',
-  ok: '#d6d6d6',
+  bright: '#d6d6d6',
   mid: '#8c8c8c',
-  low: '#636363',
+  low: '#5f5f5f',
+  ok: '#12a37f',
   wait: '#f5a524',
   fail: '#ff5147',
+  open: '#0c6b54',
+  taken: '#6cbcf7',
+  delayed: '#3a82d6',
+  refused: '#2f5a9e',
+  junk: '#8b98ab',
   grid: '#1f1f1f',
   axis: '#7c7c7c',
   rule: '#a3a3a3',
 } as const
+
+export const WAY_TONES = ['#8f73ff', '#f08cc6', '#b8702a', '#b0288c', '#35b5c4']
 
 export interface Series {
   key: string
@@ -83,7 +91,7 @@ export function timeTicks(from: number, to: number, width: number): { at: number
     cursor.setHours(0, 0, 0, 0)
     const months = Math.max(1, Math.ceil((to - from) / (30 * DAY) / room))
     for (let index = 0; cursor.getTime() < to && index < 60; index++) {
-      if (cursor.getTime() >= from) ticks.push({ at: cursor.getTime(), label: cursor.toLocaleDateString('de-DE', { month: 'short' }) })
+      if (cursor.getTime() >= from) ticks.push({ at: cursor.getTime(), label: parts(cursor.getTime(), { month: 'short' }) })
       cursor.setMonth(cursor.getMonth() + months)
     }
     return ticks
@@ -97,7 +105,7 @@ export function timeTicks(from: number, to: number, width: number): { at: number
         at: cursor.getTime(),
         label:
           interval === DAY && to - from <= 8 * DAY
-            ? cursor.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric' })
+            ? parts(cursor.getTime(), { weekday: 'short', day: 'numeric' })
             : dateShort(cursor.getTime()),
       })
       cursor.setDate(cursor.getDate() + interval / DAY)
@@ -115,9 +123,9 @@ export function timeTicks(from: number, to: number, width: number): { at: number
 }
 
 export function bucketTitle(at: number, step: number): string {
-  if (step >= 7 * DAY) return `Woche ab ${dateShort(at)}`
+  if (step >= 7 * DAY) return t`Woche ab ${dateShort(at)}`
   if (step >= DAY) return dayTitle(at)
-  return `${dayTitle(at)}, ${time(at)} bis ${time(at + step)}`
+  return t`${dayTitle(at)}, ${time(at)} bis ${time(at + step)}`
 }
 
 export function Legend({
@@ -144,10 +152,10 @@ export function Legend({
 
 export function TableToggle({ shown, onToggle }: { shown: boolean; onToggle: () => void }) {
   return (
-    <Tip text={shown ? 'Als Diagramm zeigen' : 'Als Tabelle zeigen'}>
+    <Tip text={shown ? t`Als Diagramm zeigen` : t`Als Tabelle zeigen`}>
       <Button
         look="quiet"
-        aria-label={shown ? 'Als Diagramm zeigen' : 'Als Tabelle zeigen'}
+        aria-label={shown ? t`Als Diagramm zeigen` : t`Als Tabelle zeigen`}
         onClick={onToggle}
         icon={shown ? <ChartColumn size={15} /> : <Table2 size={15} />}
       />

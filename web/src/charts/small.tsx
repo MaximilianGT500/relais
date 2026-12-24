@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { count, dateShort, percent, time } from '../lib/format.ts'
+import { count, dateShort, percent, plural, span, time } from '../lib/format.ts'
+import { t } from '../lib/i18n.ts'
 import { Tip } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 import { Bubble, BubbleRows, TONES, niceTicks, useWidth } from './base.tsx'
@@ -42,7 +43,7 @@ export function BarList({
             </span>
             <span
               className="mt-1.5 block h-[3px] rounded-full"
-              style={{ width: `${Math.max(0.6, (item.value / top) * 100)}%`, background: item.tone ?? TONES.ok }}
+              style={{ width: `${Math.max(0.6, (item.value / top) * 100)}%`, background: item.tone ?? TONES.taken }}
             />
           </>
         )
@@ -91,7 +92,7 @@ export function Split({ parts, label }: { parts: { key: string; label: string; v
 }
 
 export function Meter({ share, limit = 0.8, critical = 0.95, label }: { share: number; limit?: number; critical?: number; label: string }) {
-  const tone = share >= critical ? TONES.fail : share >= limit ? TONES.wait : TONES.ok
+  const tone = share >= critical ? TONES.fail : share >= limit ? TONES.wait : TONES.taken
   return (
     <div
       role="meter"
@@ -122,7 +123,7 @@ export function Spark({ values, failed, height = 28, label }: { values: number[]
             return (
               <g key={index}>
                 {value > 0 && (
-                  <rect x={index * band} y={height - Math.max(1, good)} width={thick} height={Math.max(1, good)} fill={TONES.mid} />
+                  <rect x={index * band} y={height - Math.max(1, good)} width={thick} height={Math.max(1, good)} fill={TONES.ok} />
                 )}
                 {bad > 0 && (
                   <rect
@@ -163,7 +164,7 @@ export function UptimeStrip({
           key={index}
           onPointerEnter={() => setActive(index)}
           className={cx('h-full min-w-0 flex-1 rounded-[1px]', active === index && 'brightness-150')}
-          style={{ background: entry === null ? '#1f1f1f' : entry.ok ? TONES.low : TONES.fail }}
+          style={{ background: entry === null ? '#1f1f1f' : entry.ok ? TONES.open : TONES.fail }}
         />
       ))}
       {active !== null && (
@@ -171,14 +172,18 @@ export function UptimeStrip({
           <Bubble x={((active + 0.5) / slots.length) * width} width={width}>
             <div className="whitespace-nowrap">
               <div className="text-xs text-faint">
-                {time(since + active * slotLength)} bis {time(since + (active + 1) * slotLength)}
+                {t`${time(since + active * slotLength)} bis ${time(since + (active + 1) * slotLength)}`}
               </div>
               {slot === null || slot === undefined ? (
-                'Nicht geprüft'
+                t`Nicht geprüft`
               ) : slot.ok ? (
-                `Antwortet${slot.latency ? ` in ${Math.round(slot.latency)} ms` : ''}`
+                slot.latency ? (
+                  t`Antwortet in ${span(slot.latency)}`
+                ) : (
+                  t`Antwortet`
+                )
               ) : (
-                <span className="text-fail">Keine Antwort</span>
+                <span className="text-fail">{t`Keine Antwort`}</span>
               )}
             </div>
           </Bubble>
@@ -267,7 +272,7 @@ export function Histogram({
                 fontSize="12"
                 fill={TONES.rule}
               >
-                {`${limit.label} ab ${limit.value}`}
+                {t`${limit.label} ab ${limit.value}`}
               </text>
             </g>
           ))}
@@ -293,8 +298,8 @@ export function Histogram({
       {hovered && (
         <Bubble x={x(hovered.from + 0.5)} width={width}>
           <BubbleRows
-            title={`Bewertung ${hovered.from} bis ${hovered.from + 1}`}
-            rows={[{ color: toneOf(hovered.from), label: 'Nachrichten', value: count(hovered.count) }]}
+            title={t`Bewertung ${hovered.from} bis ${hovered.from + 1}`}
+            rows={[{ color: toneOf(hovered.from), label: t`Nachrichten`, value: count(hovered.count) }]}
           />
         </Bubble>
       )}
@@ -302,7 +307,9 @@ export function Histogram({
   )
 }
 
-const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
+const WEEKDAYS = [t`Mo`, t`Di`, t`Mi`, t`Do`, t`Fr`, t`Sa`, t`So`]
+
+const clockAt = (hour: number) => time(new Date(2026, 0, 1, hour).getTime())
 
 export function HeatMap({ cells }: { cells: { day: number; hour: number; total: number; bounced: number }[] }) {
   const [active, setActive] = useState<{ day: number; hour: number } | null>(null)
@@ -325,7 +332,9 @@ export function HeatMap({ cells }: { cells: { day: number; hour: number; total: 
                   className={cx('h-6 rounded-[2px]', active?.day === day && active.hour === hour && 'outline-1 outline-white')}
                   style={{
                     background:
-                      value && value.total > 0 ? `color-mix(in oklab, #f5f5f5 ${Math.round(10 + 90 * Math.sqrt(share))}%, #000)` : '#111',
+                      value && value.total > 0
+                        ? `color-mix(in oklab, ${TONES.taken} ${Math.round(14 + 86 * Math.sqrt(share))}%, #000)`
+                        : '#111',
                   }}
                 />
               )
@@ -341,18 +350,23 @@ export function HeatMap({ cells }: { cells: { day: number; hour: number; total: 
       </div>
       <p className="mt-2 h-5 text-sm text-soft">
         {active
-          ? `${WEEKDAYS[active.day]}, ${active.hour} bis ${active.hour + 1} Uhr: ${count(cell?.total ?? 0)} Nachrichten${cell?.bounced ? `, ${count(cell.bounced)} Bounces` : ''}`
-          : 'Je heller, desto mehr Nachrichten.'}
+          ? t`${WEEKDAYS[active.day]}, ${clockAt(active.hour)} bis ${clockAt(active.hour + 1)}: ${[
+              plural(cell?.total ?? 0, t`Nachricht`, t`Nachrichten`),
+              cell?.bounced && plural(cell.bounced, t`Bounce`, t`Bounces`),
+            ]
+              .filter(Boolean)
+              .join(', ')}`
+          : t`Je heller, desto mehr Nachrichten.`}
       </p>
     </div>
   )
 }
 
 const PHASES = [
-  { key: 'a', label: 'Annahme und Prüfung', color: TONES.low },
-  { key: 'b', label: 'Warteschlange', color: '#3f3f3f' },
-  { key: 'c', label: 'Verbindungsaufbau', color: TONES.mid },
-  { key: 'd', label: 'Übertragung', color: TONES.bright },
+  { key: 'a', label: t`Annahme und Prüfung`, color: TONES.refused },
+  { key: 'b', label: t`Warteschlange`, color: TONES.junk },
+  { key: 'c', label: t`Verbindungsaufbau`, color: TONES.delayed },
+  { key: 'd', label: t`Übertragung`, color: TONES.taken },
 ]
 
 export function DelayBar({ delays, format }: { delays: [number, number, number, number]; format: (ms: number) => string }) {
@@ -360,7 +374,7 @@ export function DelayBar({ delays, format }: { delays: [number, number, number, 
   return (
     <div>
       <Split
-        label="Dauer nach Abschnitt"
+        label={t`Dauer nach Abschnitt`}
         parts={PHASES.map((phase, index) => ({ ...phase, value: Math.max(total * 0.004, delays[index]!) }))}
       />
       <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-soft">

@@ -16,24 +16,71 @@ import {
   type SuppressionListReason,
 } from '@aws-sdk/client-sesv2'
 import { DeleteMessageBatchCommand, ReceiveMessageCommand, SQSClient } from '@aws-sdk/client-sqs'
-import type { SesAccount, SesConfigurationSet, SesIdentity, SesPoint, SesSuppressed } from '../../shared/types.ts'
-import type { Settings } from '../settings.ts'
+import { m } from '../../shared/speech.ts'
+import type { ServiceSet } from '../../shared/types.ts'
+import { Problem } from '../../shared/problem.ts'
+
+export interface SesSettings {
+  region: string
+  accessKeyId: string
+  secretAccessKey: string
+  queueUrl: string
+  endpoint: string
+}
+
+export interface SesAccount {
+  production: boolean
+  sending: boolean
+  enforcement: string
+  max24h: number
+  sent24h: number
+  rate: number
+  insights: boolean
+  bounceRate: number | null
+  complaintRate: number | null
+  reputationAt: number | null
+}
+
+export interface SesPoint {
+  ts: number
+  attempts: number
+  bounces: number
+  complaints: number
+  rejects: number
+}
+
+export interface SesIdentity {
+  name: string
+  type: string
+  sending: boolean
+  verified: boolean
+  status: string
+  dkim: { enabled: boolean; status: string; origin: string; length: string | null; tokens: string[]; zone: string }
+  mailFrom: { domain: string; status: string } | null
+  configurationSet: string | null
+}
+
+export interface SesSuppressed {
+  address: string
+  reason: 'BOUNCE' | 'COMPLAINT'
+  at: number
+}
 
 const SUPPRESSION_LIMIT = 10_000
 
 const AWS_ERRORS: Record<string, string> = {
-  InvalidClientTokenId: 'AWS kennt die Zugangsschlüssel-ID nicht',
-  UnrecognizedClientException: 'AWS kennt die Zugangsschlüssel-ID nicht',
-  SignatureDoesNotMatch: 'Der geheime Schlüssel passt nicht zur Zugangsschlüssel-ID',
-  InvalidSignatureException: 'Der geheime Schlüssel passt nicht zur Zugangsschlüssel-ID',
-  AccessDenied: 'Dem AWS-Benutzer fehlt eine Berechtigung',
-  AccessDeniedException: 'Dem AWS-Benutzer fehlt eine Berechtigung',
-  ExpiredToken: 'Der AWS-Zugang ist abgelaufen',
-  AlreadyExistsException: 'Diese Domain gibt es in Amazon SES schon',
-  LimitExceededException: 'Das Kontingent in deinem AWS-Konto ist ausgeschöpft',
-  NoSuchHostedZone: 'Diese Zone gibt es in Route 53 nicht mehr',
-  Throttling: 'AWS bremst gerade die Abfragen',
-  TooManyRequestsException: 'AWS bremst gerade die Abfragen',
+  InvalidClientTokenId: m`AWS kennt die Zugangsschlüssel-ID nicht`,
+  UnrecognizedClientException: m`AWS kennt die Zugangsschlüssel-ID nicht`,
+  SignatureDoesNotMatch: m`Der geheime Schlüssel passt nicht zur Zugangsschlüssel-ID`,
+  InvalidSignatureException: m`Der geheime Schlüssel passt nicht zur Zugangsschlüssel-ID`,
+  AccessDenied: m`Dem AWS-Benutzer fehlt eine Berechtigung`,
+  AccessDeniedException: m`Dem AWS-Benutzer fehlt eine Berechtigung`,
+  ExpiredToken: m`Der AWS-Zugang ist abgelaufen`,
+  AlreadyExistsException: m`Diese Domain gibt es in Amazon SES schon`,
+  LimitExceededException: m`Das Kontingent in deinem AWS-Konto ist ausgeschöpft`,
+  NoSuchHostedZone: m`Diese Zone gibt es in Route 53 nicht mehr`,
+  Throttling: m`AWS bremst gerade die Abfragen`,
+  TooManyRequestsException: m`AWS bremst gerade die Abfragen`,
 }
 
 export function describeAws(error: unknown): Error {
@@ -41,7 +88,7 @@ export function describeAws(error: unknown): Error {
   const known = AWS_ERRORS[error.name]
   if (!known) {
     const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode
-    return status && /^unknown/i.test(error.message || 'unknown') ? new Error(`AWS antwortet mit HTTP ${status}`) : error
+    return status && /^unknown/i.test(error.message || 'unknown') ? new Problem(m`AWS antwortet mit HTTP ${status}`) : error
   }
   const action = /perform: ([\w:-]+)/.exec(error.message)?.[1]
   return new Error(action ? `${known}: ${action}` : known)
@@ -54,13 +101,13 @@ export function smtpPassword(secret: string, region: string): string {
 }
 
 export class SesClients {
-  readonly #settings: Settings['ses']
+  readonly #settings: SesSettings
   readonly #ses: SESv2Client
   readonly #classic: SESClient
   readonly #watch: CloudWatchClient
   readonly #sqs: SQSClient
 
-  constructor(settings: Settings['ses']) {
+  constructor(settings: SesSettings) {
     this.#settings = settings
     const shared = {
       region: settings.region || 'eu-central-1',
@@ -72,14 +119,6 @@ export class SesClients {
     this.#classic = new SESClient(shared)
     this.#watch = new CloudWatchClient(shared)
     this.#sqs = new SQSClient(shared)
-  }
-
-  get configured() {
-    return this.#settings.enabled && Boolean(this.#settings.accessKeyId && this.#settings.secretAccessKey)
-  }
-
-  get region() {
-    return this.#settings.region
   }
 
   async #guard<T>(work: () => Promise<T>): Promise<T> {
@@ -94,14 +133,12 @@ export class SesClients {
     return this.#guard(async () => {
       const [account, reputation] = await Promise.all([this.#ses.send(new GetAccountCommand({})), this.#reputation().catch(() => null)])
       return {
-        region: this.#settings.region,
         production: account.ProductionAccessEnabled ?? false,
         sending: account.SendingEnabled ?? false,
         enforcement: account.EnforcementStatus ?? 'UNKNOWN',
         max24h: account.SendQuota?.Max24HourSend ?? 0,
         sent24h: account.SendQuota?.SentLast24Hours ?? 0,
         rate: account.SendQuota?.MaxSendRate ?? 0,
-        suppressed: account.SuppressionAttributes?.SuppressedReasons ?? [],
         insights: account.VdmAttributes?.VdmEnabled === 'ENABLED',
         bounceRate: reputation?.bounce ?? null,
         complaintRate: reputation?.complaint ?? null,
@@ -179,9 +216,9 @@ export class SesClients {
     })
   }
 
-  configurationSets(): Promise<SesConfigurationSet[]> {
+  configurationSets(): Promise<ServiceSet[]> {
     return this.#guard(async () => {
-      const found: SesConfigurationSet[] = []
+      const found: ServiceSet[] = []
       for await (const page of paginateListConfigurationSets({ client: this.#ses, pageSize: 100 }, {})) {
         for (const name of page.ConfigurationSets ?? []) {
           const detail = await this.#ses.send(new GetConfigurationSetEventDestinationsCommand({ ConfigurationSetName: name }))

@@ -2,9 +2,11 @@ import { encode } from 'uqr'
 import { useMemo, useState, type SubmitEvent } from 'react'
 import type { AuditItem, SourceStatus, TokenItem, UserItem } from '@shared/types.ts'
 import type { SettingsOverview } from '@shared/views.ts'
+import { LANGUAGE_OPTIONS, LanguageSelect } from '../../app/language.tsx'
 import { useSession } from '../../app/session.tsx'
 import { send, useSend } from '../../lib/api.ts'
-import { ago, ahead, bytes, count, date, span, stamp } from '../../lib/format.ts'
+import { ago, ahead, bytes, count, date, span, stamp, time } from '../../lib/format.ts'
+import { say, t } from '../../lib/i18n.ts'
 import { Button, CopyButton, Field, Input, SecretInput, Select } from '../../ui/controls.tsx'
 import { cx } from '../../ui/cx.ts'
 import { Empty } from '../../ui/layout.tsx'
@@ -16,39 +18,46 @@ import { ChoiceRow, Form, NumberRow, Panel, Snippet, SwitchRow, TextRow, useDraf
 type Role = 'admin' | 'viewer'
 
 const ROLES: { value: Role; label: string; hint: string }[] = [
-  { value: 'admin', label: 'Admin', hint: 'Darf alles ändern' },
-  { value: 'viewer', label: 'Lesen', hint: 'Sieht alles, ändert nichts' },
+  { value: 'admin', label: 'Admin', hint: t`Darf alles ändern` },
+  { value: 'viewer', label: t`Lesen`, hint: t`Sieht alles, ändert nichts` },
 ]
 
 export function NoticesPanel({ data }: { data: SettingsOverview }) {
   const general = useDraft('general', data.settings)
   const digest = useDraft('digest', data.settings)
   return (
-    <Panel title="Benachrichtigungen" text="Wohin Alarme gehen, stellst du unter „Alarme“ bei den Kanälen ein.">
+    <Panel title={t`Benachrichtigungen`} text={t`Wohin Alarme gehen, stellst du unter „Alarme“ bei den Kanälen ein.`}>
       <div className="grid gap-10">
         <Form draft={general}>
           <TextRow
             draft={general}
             name="publicUrl"
-            label="Adresse von Relais"
+            label={t`Adresse von Relais`}
             type="url"
             placeholder="https://relais.example.com"
-            hint="Damit führen Links in Alarmen und Berichten direkt auf die richtige Seite."
+            hint={t`Damit führen Links in Alarmen und Berichten direkt auf die richtige Seite.`}
+          />
+          <ChoiceRow
+            draft={general}
+            name="language"
+            label={t`Sprache der Benachrichtigungen`}
+            hint={t`Gilt auch für die Anmeldeseite, wenn der Browser keine der Sprachen verlangt.`}
+            options={LANGUAGE_OPTIONS}
           />
         </Form>
         <Form draft={digest}>
           <SwitchRow
             draft={digest}
             name="enabled"
-            label="Tagesbericht"
-            hint="Geht an alle Kanäle, bei denen der Tagesbericht eingeschaltet ist."
+            label={t`Tagesbericht`}
+            hint={t`Geht an alle Kanäle, bei denen der Tagesbericht eingeschaltet ist.`}
           />
           <ChoiceRow
             draft={digest}
             name="hour"
-            label="Uhrzeit"
+            label={t`Uhrzeit`}
             parse={Number}
-            options={Array.from({ length: 24 }, (_, hour) => ({ value: String(hour), label: `${String(hour).padStart(2, '0')}:00 Uhr` }))}
+            options={Array.from({ length: 24 }, (_, hour) => ({ value: String(hour), label: time(new Date(2026, 0, 1, hour).getTime()) }))}
           />
         </Form>
       </div>
@@ -61,33 +70,33 @@ export function DataPanel({ data }: { data: SettingsOverview }) {
   const { storage } = data
   return (
     <Panel
-      title="Daten und Speicher"
-      text={`Belegt sind ${bytes(storage.bytes)}: ${count(storage.messages)} Nachrichten, ${count(storage.scans)} Prüfungen und ${count(storage.logs)} Protokollzeilen. Inhalte von E-Mails speichert Relais nie.`}
+      title={t`Daten und Speicher`}
+      text={t`${storage.engine === 'postgres' ? 'PostgreSQL' : 'SQLite'} belegt ${bytes(storage.bytes)}: ${count(storage.messages)} Nachrichten, ${count(storage.scans)} Prüfungen und ${count(storage.logs)} Protokollzeilen. Inhalte von E-Mails speichert Relais nie.`}
     >
       <Form draft={draft}>
-        <NumberRow draft={draft} name="messageDays" label="Nachrichten aufbewahren" unit="Tage" min={1} max={365} />
-        <NumberRow draft={draft} name="rejectDays" label="Abgewiesene aufbewahren" unit="Tage" min={1} max={365} />
-        <NumberRow draft={draft} name="logDays" label="Protokolle aufbewahren" unit="Tage" min={1} max={90} />
+        <NumberRow draft={draft} name="messageDays" label={t`Nachrichten aufbewahren`} unit={t`Tage`} min={1} max={365} />
+        <NumberRow draft={draft} name="rejectDays" label={t`Abgewiesene aufbewahren`} unit={t`Tage`} min={1} max={365} />
+        <NumberRow draft={draft} name="logDays" label={t`Protokolle aufbewahren`} unit={t`Tage`} min={1} max={90} />
         <NumberRow
           draft={draft}
           name="statDays"
-          label="Statistik aufbewahren"
-          unit="Tage"
+          label={t`Statistik aufbewahren`}
+          unit={t`Tage`}
           min={30}
           max={1825}
-          hint="Nur Summen, ohne Adressen."
+          hint={t`Nur Summen, ohne Adressen.`}
         />
         <SwitchRow
           draft={draft}
           name="keepSubjects"
-          label="Betreff speichern"
-          hint="Ausgeschaltet bleiben Betreffzeilen leer, auch in der Suche."
+          label={t`Betreff speichern`}
+          hint={t`Ausgeschaltet bleiben Betreffzeilen leer, auch in der Suche.`}
         />
         <SwitchRow
           draft={draft}
           name="keepLogs"
-          label="Protokollzeilen speichern"
-          hint="Ausgeschaltet fehlt das Protokoll in den Nachrichten und auf der Seite „Protokolle“."
+          label={t`Protokollzeilen speichern`}
+          hint={t`Ausgeschaltet fehlt das Protokoll in den Nachrichten und auf der Seite „Protokolle“.`}
         />
       </Form>
     </Panel>
@@ -95,27 +104,27 @@ export function DataPanel({ data }: { data: SettingsOverview }) {
 }
 
 function Outcome({ row }: { row: SourceStatus }) {
-  if (!row.enabled) return <span className="text-faint">Ausgeschaltet</span>
+  if (!row.enabled) return <span className="text-faint">{t`Ausgeschaltet`}</span>
   if (row.lastError && !row.ok) {
     return (
-      <span className="text-fail" title={row.lastError}>
-        {row.lastError}
+      <span className="text-fail" title={say(row.lastError)}>
+        {say(row.lastError)}
       </span>
     )
   }
-  return <span className="text-soft">{row.note ?? '–'}</span>
+  return <span className="text-soft">{say(row.note ?? '–')}</span>
 }
 
 const sourceColumns = (run: (id: string) => void, busy: string | null): Column<SourceStatus>[] => [
   {
     key: 'title',
-    title: 'Quelle',
+    title: t`Quelle`,
     className: 'md:w-[27%]',
     render: (row) => (
       <span className="flex items-baseline gap-2.5">
         <Dot inline tone={!row.enabled ? 'off' : row.ok ? 'ok' : 'fail'} />
         <span className="min-w-0">
-          <span className={cx('block truncate', !row.enabled && 'text-faint')}>{row.title}</span>
+          <span className={cx('block truncate', !row.enabled && 'text-faint')}>{say(row.title)}</span>
           <span className="block truncate text-xs md:hidden">
             <Outcome row={row} />
           </span>
@@ -123,10 +132,10 @@ const sourceColumns = (run: (id: string) => void, busy: string | null): Column<S
       </span>
     ),
   },
-  { key: 'note', title: 'Ergebnis', className: 'max-md:hidden', render: (row) => <Outcome row={row} /> },
+  { key: 'note', title: t`Ergebnis`, className: 'max-md:hidden', render: (row) => <Outcome row={row} /> },
   {
     key: 'last',
-    title: 'Abgerufen',
+    title: t`Abgerufen`,
     align: 'right',
     className: 'w-[118px] max-md:hidden',
     cell: 'text-soft',
@@ -134,7 +143,7 @@ const sourceColumns = (run: (id: string) => void, busy: string | null): Column<S
   },
   {
     key: 'next',
-    title: 'Nächster Abruf',
+    title: t`Nächster Abruf`,
     align: 'right',
     className: 'w-[126px] max-lg:hidden',
     cell: 'text-soft',
@@ -142,7 +151,7 @@ const sourceColumns = (run: (id: string) => void, busy: string | null): Column<S
   },
   {
     key: 'duration',
-    title: 'Dauer',
+    title: t`Dauer`,
     align: 'right',
     className: 'w-[74px] max-lg:hidden',
     cell: 'text-soft',
@@ -155,20 +164,18 @@ const sourceColumns = (run: (id: string) => void, busy: string | null): Column<S
     className: 'w-[116px]',
     render: (row) =>
       row.enabled && (
-        <Button look="quiet" className="-my-1 -mr-2 h-7 px-2" busy={busy === row.id} onClick={() => run(row.id)}>
-          Jetzt abrufen
-        </Button>
+        <Button look="quiet" className="-my-1 -mr-2 h-7 px-2" busy={busy === row.id} onClick={() => run(row.id)}>{t`Jetzt abrufen`}</Button>
       ),
   },
 ]
 
 const GROUPS: Record<SourceStatus['group'], string> = {
-  mailcow: 'Mailcow',
+  server: t`Mailserver`,
   rspamd: 'Rspamd',
-  ses: 'Amazon SES',
-  dns: 'DNS und Blocklisten',
-  services: 'Dienste',
-  reports: 'Berichte',
+  sending: t`Versanddienste`,
+  dns: t`DNS und Blocklisten`,
+  services: t`Dienste`,
+  reports: t`Berichte`,
   system: 'Relais',
 }
 
@@ -177,17 +184,14 @@ export function SourcesPanel({ data }: { data: SettingsOverview }) {
   const start = (id: string) =>
     run.mutate(id, {
       onSuccess: (status) =>
-        status.ok ? notify('Abgerufen', status.note ?? undefined) : complain(new Error(status.lastError ?? 'Keine Antwort')),
+        status.ok ? notify(t`Abgerufen`, say(status.note ?? undefined)) : complain(new Error(say(status.lastError ?? t`Keine Antwort`))),
       onError: complain,
     })
   const groups = (Object.keys(GROUPS) as SourceStatus['group'][]).filter((group) => data.sources.some((source) => source.group === group))
   return (
     <section>
-      <h2 className="text-lg font-medium">Datenquellen</h2>
-      <p className="mt-1 max-w-prose text-soft">
-        Nach einem Fehler wartet Relais länger bis zum nächsten Versuch. Lehnt Mailcow oder Rspamd die Anmeldung ab, macht Relais 15 Minuten
-        Pause, damit Fail2ban den Server nicht sperrt.
-      </p>
+      <h2 className="text-lg font-medium">{t`Datenquellen`}</h2>
+      <p className="mt-1 max-w-prose text-soft">{t`Nach einem Fehler wartet Relais länger bis zum nächsten Versuch. Lehnt dein Mailserver oder Rspamd die Anmeldung ab, macht Relais 15 Minuten Pause, damit Fail2ban den Server nicht sperrt.`}</p>
       {groups.map((group) => (
         <div key={group} className="mt-8">
           <h3 className="mb-2 font-medium">{GROUPS[group]}</h3>
@@ -216,7 +220,7 @@ function AddUser({ onClose }: { onClose: () => void }) {
     setError(null)
     add.mutate(undefined, {
       onSuccess: () => {
-        notify('Zugang angelegt', name)
+        notify(t`Zugang angelegt`, name)
         onClose()
       },
       onError: (problem) => setError(problem.message),
@@ -224,25 +228,21 @@ function AddUser({ onClose }: { onClose: () => void }) {
   }
   return (
     <form onSubmit={submit} className="grid gap-4">
-      <Field label="Name">
+      <Field label={t`Name`}>
         {(id) => <Input id={id} required minLength={2} maxLength={60} value={name} onChange={(event) => setName(event.target.value)} />}
       </Field>
-      <Field label="Passwort" hint="Mindestens 10 Zeichen.">
+      <Field label={t`Passwort`} hint={t`Mindestens 10 Zeichen.`}>
         {(id) => <SecretInput id={id} required minLength={10} value={password} onChange={(event) => setPassword(event.target.value)} />}
       </Field>
-      <Field label="Rechte">{() => <Select label="Rechte" className="h-9" value={role} options={ROLES} onChange={setRole} />}</Field>
+      <Field label={t`Rechte`}>{() => <Select label={t`Rechte`} className="h-9" value={role} options={ROLES} onChange={setRole} />}</Field>
       {error && (
         <p role="alert" className="text-sm text-fail">
           {error}
         </p>
       )}
       <div className="mt-2 flex justify-end gap-2">
-        <Button look="quiet" onClick={onClose}>
-          Abbrechen
-        </Button>
-        <Button type="submit" look="solid" busy={add.isPending}>
-          Zugang anlegen
-        </Button>
+        <Button look="quiet" onClick={onClose}>{t`Abbrechen`}</Button>
+        <Button type="submit" look="solid" busy={add.isPending}>{t`Zugang anlegen`}</Button>
       </div>
     </form>
   )
@@ -258,24 +258,20 @@ function ResetPassword({ user, onClose }: { user: UserItem; onClose: () => void 
         event.preventDefault()
         reset.mutate(undefined, {
           onSuccess: () => {
-            notify('Passwort gesetzt', `${user.name} muss sich neu anmelden.`)
+            notify(t`Passwort gesetzt`, t`${user.name} muss sich neu anmelden.`)
             onClose()
           },
           onError: complain,
         })
       }}
     >
-      <p className="text-soft">{user.name} wird überall abgemeldet. Ein eingerichteter Zwei-Faktor-Schutz wird dabei ausgeschaltet.</p>
-      <Field label="Neues Passwort" hint="Mindestens 10 Zeichen.">
+      <p className="text-soft">{t`${user.name} wird überall abgemeldet. Ein eingerichteter Zwei-Faktor-Schutz wird dabei ausgeschaltet.`}</p>
+      <Field label={t`Neues Passwort`} hint={t`Mindestens 10 Zeichen.`}>
         {(id) => <SecretInput id={id} required minLength={10} value={password} onChange={(event) => setPassword(event.target.value)} />}
       </Field>
       <div className="mt-2 flex justify-end gap-2">
-        <Button look="quiet" onClick={onClose}>
-          Abbrechen
-        </Button>
-        <Button type="submit" look="solid" busy={reset.isPending}>
-          Passwort setzen
-        </Button>
+        <Button look="quiet" onClick={onClose}>{t`Abbrechen`}</Button>
+        <Button type="submit" look="solid" busy={reset.isPending}>{t`Passwort setzen`}</Button>
       </div>
     </form>
   )
@@ -296,28 +292,28 @@ export function AccessPanel({ data }: { data: SettingsOverview }) {
   const revoke = useSend((id: number) => send('DELETE', `tokens/${id}`), ['settings'])
 
   const userColumns: Column<UserItem>[] = [
-    { key: 'name', title: 'Name', render: (row) => <span className="font-medium">{row.name}</span> },
+    { key: 'name', title: t`Name`, render: (row) => <span className="font-medium">{row.name}</span> },
     {
       key: 'role',
-      title: 'Rechte',
+      title: t`Rechte`,
       render: (row) => (
         <Select
           quiet
           className="-ml-3"
-          label={`Rechte von ${row.name}`}
+          label={t`Rechte von ${row.name}`}
           value={row.role}
           options={ROLES}
           onChange={(next) => next !== row.role && role.mutate({ id: row.id, role: next }, { onError: complain })}
         />
       ),
     },
-    { key: 'totp', title: 'Zwei-Faktor', className: 'max-sm:hidden', cell: 'text-soft', render: (row) => (row.totp ? 'An' : 'Aus') },
+    { key: 'totp', title: t`Zwei-Faktor`, className: 'max-sm:hidden', cell: 'text-soft', render: (row) => (row.totp ? t`An` : t`Aus`) },
     {
       key: 'seen',
-      title: 'Letzte Anmeldung',
+      title: t`Letzte Anmeldung`,
       className: 'max-md:hidden',
       cell: 'text-soft',
-      render: (row) => (row.lastLoginAt ? ago(row.lastLoginAt) : 'Noch nie'),
+      render: (row) => (row.lastLoginAt ? ago(row.lastLoginAt) : t`Noch nie`),
     },
     {
       key: 'actions',
@@ -326,19 +322,13 @@ export function AccessPanel({ data }: { data: SettingsOverview }) {
       render: (row) =>
         row.id !== me?.id && (
           <span className="inline-flex gap-1">
-            <Button look="quiet" className="-my-1 h-7 px-2" onClick={() => setResetting(row)}>
-              Passwort setzen
-            </Button>
+            <Button look="quiet" className="-my-1 h-7 px-2" onClick={() => setResetting(row)}>{t`Passwort setzen`}</Button>
             <Confirm
-              trigger={
-                <Button look="quiet" className="-my-1 h-7 px-2">
-                  Löschen
-                </Button>
-              }
-              title={`Zugang von ${row.name} löschen?`}
-              text="Die Person wird sofort abgemeldet."
-              action="Zugang löschen"
-              onConfirm={() => remove.mutateAsync(row.id).then(() => notify('Zugang gelöscht', row.name), complain)}
+              trigger={<Button look="quiet" className="-my-1 h-7 px-2">{t`Löschen`}</Button>}
+              title={t`Zugang von ${row.name} löschen?`}
+              text={t`Die Person wird sofort abgemeldet.`}
+              action={t`Zugang löschen`}
+              onConfirm={() => remove.mutateAsync(row.id).then(() => notify(t`Zugang gelöscht`, row.name), complain)}
             />
           </span>
         ),
@@ -346,31 +336,27 @@ export function AccessPanel({ data }: { data: SettingsOverview }) {
   ]
 
   const tokenColumns: Column<TokenItem>[] = [
-    { key: 'name', title: 'Name', render: (row) => <span className="font-medium">{row.name}</span> },
-    { key: 'hint', title: 'Endet auf', cell: 'text-soft', render: (row) => row.hint },
+    { key: 'name', title: t`Name`, render: (row) => <span className="font-medium">{row.name}</span> },
+    { key: 'hint', title: t`Endet auf`, cell: 'text-soft', render: (row) => row.hint },
     {
       key: 'used',
-      title: 'Zuletzt benutzt',
+      title: t`Zuletzt benutzt`,
       className: 'max-sm:hidden',
       cell: 'text-soft',
-      render: (row) => (row.usedAt ? ago(row.usedAt) : 'Noch nie'),
+      render: (row) => (row.usedAt ? ago(row.usedAt) : t`Noch nie`),
     },
-    { key: 'created', title: 'Angelegt', className: 'max-md:hidden', cell: 'text-soft', render: (row) => date(row.createdAt) },
+    { key: 'created', title: t`Angelegt`, className: 'max-md:hidden', cell: 'text-soft', render: (row) => date(row.createdAt) },
     {
       key: 'actions',
       title: '',
       align: 'right',
       render: (row) => (
         <Confirm
-          trigger={
-            <Button look="quiet" className="-my-1 h-7 px-2">
-              Löschen
-            </Button>
-          }
-          title={`Token ${row.name} löschen?`}
-          text="Programme mit diesem Token bekommen danach keine Daten mehr."
-          action="Token löschen"
-          onConfirm={() => revoke.mutateAsync(row.id).then(() => notify('Token gelöscht', row.name), complain)}
+          trigger={<Button look="quiet" className="-my-1 h-7 px-2">{t`Löschen`}</Button>}
+          title={t`Token ${row.name} löschen?`}
+          text={t`Programme mit diesem Token bekommen danach keine Daten mehr.`}
+          action={t`Token löschen`}
+          onConfirm={() => revoke.mutateAsync(row.id).then(() => notify(t`Token gelöscht`, row.name), complain)}
         />
       ),
     },
@@ -380,20 +366,18 @@ export function AccessPanel({ data }: { data: SettingsOverview }) {
     <section className="grid gap-12">
       <div>
         <div className="mb-5 flex items-center justify-between gap-4">
-          <h2 className="text-lg font-medium">Zugänge</h2>
-          <Button onClick={() => setAdding(true)}>Zugang anlegen</Button>
+          <h2 className="text-lg font-medium">{t`Zugänge`}</h2>
+          <Button onClick={() => setAdding(true)}>{t`Zugang anlegen`}</Button>
         </div>
         {data.users.length === 0 ? (
-          <Empty title="Im Demo-Modus gibt es keine Zugänge" />
+          <Empty title={t`Im Demo-Modus gibt es keine Zugänge`} />
         ) : (
-          <Table label="Zugänge" dense rows={data.users} columns={userColumns} id={(row) => String(row.id)} />
+          <Table label={t`Zugänge`} dense rows={data.users} columns={userColumns} id={(row) => String(row.id)} />
         )}
       </div>
       <div>
-        <h2 className="text-lg font-medium">API-Token</h2>
-        <p className="mt-1 max-w-prose text-soft">
-          Token dürfen nur lesen. Damit holst du Daten aus der API oder Messwerte für Prometheus und Grafana.
-        </p>
+        <h2 className="text-lg font-medium">{t`API-Token`}</h2>
+        <p className="mt-1 max-w-prose text-soft">{t`Token dürfen nur lesen. Damit holst du Daten aus der API oder Messwerte für Prometheus und Grafana.`}</p>
         <form
           className="mt-5 mb-5 flex flex-wrap gap-2"
           onSubmit={(event) => {
@@ -408,34 +392,34 @@ export function AccessPanel({ data }: { data: SettingsOverview }) {
           }}
         >
           <Input
-            aria-label="Name des Tokens"
+            aria-label={t`Name des Tokens`}
             required
-            placeholder="Zum Beispiel Grafana"
+            placeholder={t`Zum Beispiel Grafana`}
             maxLength={60}
             value={tokenName}
             onChange={(event) => setTokenName(event.target.value)}
             className="h-8 w-64"
           />
-          <Button type="submit" busy={create.isPending}>
-            Token anlegen
-          </Button>
+          <Button type="submit" busy={create.isPending}>{t`Token anlegen`}</Button>
         </form>
-        {data.tokens.length > 0 && <Table label="API-Token" dense rows={data.tokens} columns={tokenColumns} id={(row) => String(row.id)} />}
+        {data.tokens.length > 0 && (
+          <Table label={t`API-Token`} dense rows={data.tokens} columns={tokenColumns} id={(row) => String(row.id)} />
+        )}
         <div className="mt-6 max-w-[640px]">
-          <p className="mb-2 text-sm font-medium">Eintrag für Prometheus</p>
+          <p className="mb-2 text-sm font-medium">{t`Eintrag für Prometheus`}</p>
           <Snippet
-            text={`- job_name: relais\n  scheme: ${location.protocol.replace(':', '')}\n  metrics_path: /metrics\n  authorization:\n    credentials: DEIN_TOKEN\n  static_configs:\n    - targets: ['${location.host}']`}
+            text={t`- job_name: relais\n  scheme: ${location.protocol.replace(':', '')}\n  metrics_path: /metrics\n  authorization:\n    credentials: DEIN_TOKEN\n  static_configs:\n    - targets: ['${location.host}']`}
           />
         </div>
       </div>
-      <Dialog open={adding} onClose={() => setAdding(false)} title="Zugang anlegen">
+      <Dialog open={adding} onClose={() => setAdding(false)} title={t`Zugang anlegen`}>
         <AddUser onClose={() => setAdding(false)} />
       </Dialog>
-      <Dialog open={resetting !== null} onClose={() => setResetting(null)} title="Passwort setzen">
+      <Dialog open={resetting !== null} onClose={() => setResetting(null)} title={t`Passwort setzen`}>
         {resetting && <ResetPassword user={resetting} onClose={() => setResetting(null)} />}
       </Dialog>
-      <Dialog open={token !== null} onClose={() => setToken(null)} title="Dein neues Token">
-        <p className="mb-4 text-soft">Kopiere es jetzt. Relais zeigt es nur dieses eine Mal.</p>
+      <Dialog open={token !== null} onClose={() => setToken(null)} title={t`Dein neues Token`}>
+        <p className="mb-4 text-soft">{t`Kopiere es jetzt. Relais zeigt es nur dieses eine Mal.`}</p>
         <div className="flex items-start gap-2 rounded-md border border-line bg-black py-2 pr-2 pl-3">
           <code className="min-w-0 flex-1 py-1 font-mono text-xs leading-5 break-all">{token}</code>
           <CopyButton text={token ?? ''} />
@@ -452,7 +436,7 @@ function QrCode({ text }: { text: string }) {
     <svg
       viewBox={`0 0 ${code.size} ${code.size}`}
       role="img"
-      aria-label="QR-Code für die Authenticator-App"
+      aria-label={t`QR-Code für die Authenticator-App`}
       className="size-48 rounded-md bg-white"
       shapeRendering="crispEdges"
     >
@@ -479,14 +463,14 @@ function Totp() {
           remove.mutate(undefined, {
             onSuccess: () => {
               setPassword('')
-              notify('Zwei-Faktor-Schutz ausgeschaltet')
+              notify(t`Zwei-Faktor-Schutz ausgeschaltet`)
             },
             onError: complain,
           })
         }}
       >
-        <p className="text-soft">Eingeschaltet. Beim Anmelden fragt Relais nach einem Code aus deiner App.</p>
-        <Field label="Passwort zum Ausschalten">
+        <p className="text-soft">{t`Eingeschaltet. Beim Anmelden fragt Relais nach einem Code aus deiner App.`}</p>
+        <Field label={t`Passwort zum Ausschalten`}>
           {(id) => (
             <SecretInput
               id={id}
@@ -497,19 +481,18 @@ function Totp() {
             />
           )}
         </Field>
-        <Button type="submit" className="justify-self-start" busy={remove.isPending}>
-          Ausschalten
-        </Button>
+        <Button type="submit" className="justify-self-start" busy={remove.isPending}>{t`Ausschalten`}</Button>
       </form>
     )
   }
   if (!setup) {
     return (
       <div>
-        <p className="mb-4 text-soft">Mit einem zweiten Faktor reicht ein gestohlenes Passwort nicht aus.</p>
-        <Button busy={begin.isPending} onClick={() => begin.mutate(undefined, { onSuccess: setSetup, onError: complain })}>
-          Einrichten
-        </Button>
+        <p className="mb-4 text-soft">{t`Mit einem zweiten Faktor reicht ein gestohlenes Passwort nicht aus.`}</p>
+        <Button
+          busy={begin.isPending}
+          onClick={() => begin.mutate(undefined, { onSuccess: setSetup, onError: complain })}
+        >{t`Einrichten`}</Button>
       </div>
     )
   }
@@ -522,19 +505,19 @@ function Totp() {
           onSuccess: () => {
             setSetup(null)
             setCode('')
-            notify('Zwei-Faktor-Schutz eingeschaltet')
+            notify(t`Zwei-Faktor-Schutz eingeschaltet`)
           },
           onError: complain,
         })
       }}
     >
-      <p className="text-soft">Scanne den Code mit deiner Authenticator-App oder gib den Schlüssel von Hand ein.</p>
+      <p className="text-soft">{t`Scanne den Code mit deiner Authenticator-App oder gib den Schlüssel von Hand ein.`}</p>
       <QrCode text={setup.uri} />
       <span className="flex items-center gap-1 font-mono text-xs">
         <span className="break-all">{setup.secret.replace(/(.{4})/g, '$1 ').trim()}</span>
         <CopyButton text={setup.secret} />
       </span>
-      <Field label="Code aus der App">
+      <Field label={t`Code aus der App`}>
         {(id) => (
           <Input
             id={id}
@@ -549,12 +532,8 @@ function Totp() {
         )}
       </Field>
       <div className="flex gap-2">
-        <Button type="submit" look="solid" busy={confirm.isPending}>
-          Einschalten
-        </Button>
-        <Button look="quiet" onClick={() => setSetup(null)}>
-          Abbrechen
-        </Button>
+        <Button type="submit" look="solid" busy={confirm.isPending}>{t`Einschalten`}</Button>
+        <Button look="quiet" onClick={() => setSetup(null)}>{t`Abbrechen`}</Button>
       </div>
     </form>
   )
@@ -567,14 +546,21 @@ export function AccountPanel() {
   const change = useSend(() => send('POST', 'account/password', { current, next }), ['settings'])
   if (demo)
     return (
-      <Empty title="Im Demo-Modus gibt es kein Konto">Mit deinen eigenen Daten stellst du hier Passwort und Zwei-Faktor-Schutz ein.</Empty>
+      <Empty
+        title={t`Im Demo-Modus gibt es kein Konto`}
+      >{t`Mit deinen eigenen Daten stellst du hier Sprache, Passwort und Zwei-Faktor-Schutz ein.`}</Empty>
     )
   return (
     <Panel
-      title={user?.name ?? 'Mein Konto'}
-      text={user?.role === 'admin' ? 'Du hast alle Rechte.' : 'Du darfst alles ansehen, aber nichts ändern.'}
+      title={user?.name ?? t`Mein Konto`}
+      text={user?.role === 'admin' ? t`Du hast alle Rechte.` : t`Du darfst alles ansehen, aber nichts ändern.`}
     >
       <div className="grid gap-12">
+        <div className="grid gap-2">
+          <h3 className="font-medium">{t`Sprache`}</h3>
+          <p className="text-soft">{t`Gilt für dein Konto auf allen Geräten.`}</p>
+          <LanguageSelect own className="mt-2 h-9 w-56 justify-self-start" />
+        </div>
         <form
           className="grid gap-4"
           onSubmit={(event) => {
@@ -583,14 +569,14 @@ export function AccountPanel() {
               onSuccess: () => {
                 setCurrent('')
                 setNext('')
-                notify('Passwort geändert', 'Andere Geräte sind abgemeldet.')
+                notify(t`Passwort geändert`, t`Andere Geräte sind abgemeldet.`)
               },
               onError: complain,
             })
           }}
         >
-          <h3 className="font-medium">Passwort</h3>
-          <Field label="Bisheriges Passwort">
+          <h3 className="font-medium">{t`Passwort`}</h3>
+          <Field label={t`Bisheriges Passwort`}>
             {(id) => (
               <SecretInput
                 id={id}
@@ -601,15 +587,13 @@ export function AccountPanel() {
               />
             )}
           </Field>
-          <Field label="Neues Passwort" hint="Mindestens 10 Zeichen.">
+          <Field label={t`Neues Passwort`} hint={t`Mindestens 10 Zeichen.`}>
             {(id) => <SecretInput id={id} required minLength={10} value={next} onChange={(event) => setNext(event.target.value)} />}
           </Field>
-          <Button type="submit" className="justify-self-start" busy={change.isPending}>
-            Passwort ändern
-          </Button>
+          <Button type="submit" className="justify-self-start" busy={change.isPending}>{t`Passwort ändern`}</Button>
         </form>
         <div>
-          <h3 className="mb-2 font-medium">Zwei-Faktor-Schutz</h3>
+          <h3 className="mb-2 font-medium">{t`Zwei-Faktor-Schutz`}</h3>
           <Totp />
         </div>
       </div>
@@ -618,15 +602,15 @@ export function AccountPanel() {
 }
 
 const auditColumns: Column<AuditItem>[] = [
-  { key: 'at', title: 'Zeit', className: 'w-[122px]', cell: 'num text-soft', render: (row) => stamp(row.at) },
-  { key: 'actor', title: 'Wer', className: 'w-[12%]', render: (row) => row.actor },
-  { key: 'action', title: 'Was', className: 'w-[24%] max-md:w-auto max-md:pr-0', render: (row) => row.action },
+  { key: 'at', title: t`Zeit`, className: 'w-[122px]', cell: 'num text-soft', render: (row) => stamp(row.at) },
+  { key: 'actor', title: t`Wer`, className: 'w-[12%]', render: (row) => row.actor },
+  { key: 'action', title: t`Was`, className: 'w-[24%] max-md:w-auto max-md:pr-0', render: (row) => say(row.action) },
   {
     key: 'detail',
-    title: 'Einzelheiten',
+    title: t`Einzelheiten`,
     className: 'max-md:hidden max-lg:pr-0',
     cell: 'text-soft whitespace-normal break-words',
-    render: (row) => row.detail,
+    render: (row) => say(row.detail),
   },
   {
     key: 'ip',
@@ -641,12 +625,12 @@ const auditColumns: Column<AuditItem>[] = [
 export function AuditPanel({ data }: { data: SettingsOverview }) {
   return (
     <section>
-      <h2 className="text-lg font-medium">Änderungsverlauf</h2>
-      <p className="mt-1 mb-6 max-w-prose text-soft">Wer hat was geändert oder ausgelöst. Einträge bleiben ein Jahr erhalten.</p>
+      <h2 className="text-lg font-medium">{t`Änderungsverlauf`}</h2>
+      <p className="mt-1 mb-6 max-w-prose text-soft">{t`Wer hat was geändert oder ausgelöst. Einträge bleiben ein Jahr erhalten.`}</p>
       {data.audit.length === 0 ? (
-        <p className="text-sm text-faint">Noch keine Einträge</p>
+        <p className="text-sm text-faint">{t`Noch keine Einträge`}</p>
       ) : (
-        <Table fixed dense label="Änderungsverlauf" rows={data.audit} columns={auditColumns} id={(row) => String(row.id)} />
+        <Table fixed dense label={t`Änderungsverlauf`} rows={data.audit} columns={auditColumns} id={(row) => String(row.id)} />
       )}
     </section>
   )

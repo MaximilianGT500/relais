@@ -5,9 +5,11 @@ import type { MailProtocol } from '@shared/types.ts'
 import type { MailboxEntry, MailboxOverview } from '@shared/views.ts'
 import { Meter } from '../../charts/small.tsx'
 import { send, useSend } from '../../lib/api.ts'
-import { ago, bytes, count, date, percent } from '../../lib/format.ts'
+import { ago, bytes, count, date, percent, plural } from '../../lib/format.ts'
+import { say, t } from '../../lib/i18n.ts'
 import { createPassword, passwordProblem, rulesText } from '../../lib/password.ts'
 import { useGo } from '../../lib/search.ts'
+import { useServer } from '../../lib/ways.ts'
 import { Button, CopyButton, Field, Input, Select, Switch } from '../../ui/controls.tsx'
 import { Facts } from '../../ui/layout.tsx'
 import { Confirm, complain, notify } from '../../ui/overlay.tsx'
@@ -18,19 +20,19 @@ const GB = 1024 * MB
 const TOUCHES = ['mailboxes', 'routes', 'domains', 'overview']
 
 const PROTOCOLS: { id: MailProtocol; title: string; hint: string }[] = [
-  { id: 'imap', title: 'IMAP', hint: 'Mailprogramme und Handys' },
-  { id: 'smtp', title: 'SMTP', hint: 'Senden über ein Mailprogramm' },
-  { id: 'pop3', title: 'POP3', hint: 'Ältere Mailprogramme' },
-  { id: 'eas', title: 'ActiveSync', hint: 'Exchange-Konten auf dem Handy' },
-  { id: 'dav', title: 'CalDAV und CardDAV', hint: 'Kalender und Kontakte' },
-  { id: 'sieve', title: 'Sieve', hint: 'Filterregeln im Mailprogramm verwalten' },
+  { id: 'imap', title: 'IMAP', hint: t`Mailprogramme und Handys` },
+  { id: 'smtp', title: 'SMTP', hint: t`Senden über ein Mailprogramm` },
+  { id: 'pop3', title: 'POP3', hint: t`Ältere Mailprogramme` },
+  { id: 'eas', title: 'ActiveSync', hint: t`Exchange-Konten auf dem Handy` },
+  { id: 'dav', title: t`CalDAV und CardDAV`, hint: t`Kalender und Kontakte` },
+  { id: 'sieve', title: 'Sieve', hint: t`Filterregeln im Mailprogramm verwalten` },
 ]
 
 const FRAMES = [
-  { value: 's', label: 'je Sekunde' },
-  { value: 'm', label: 'je Minute' },
-  { value: 'h', label: 'je Stunde' },
-  { value: 'd', label: 'je Tag' },
+  { value: 's', label: t`je Sekunde` },
+  { value: 'm', label: t`je Minute` },
+  { value: 'h', label: t`je Stunde` },
+  { value: 'd', label: t`je Tag` },
 ]
 
 interface Draft {
@@ -92,7 +94,7 @@ function payloadOf(draft: Draft) {
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="grid gap-x-8 gap-y-4 border-t border-line py-6 sm:grid-cols-[130px_minmax(0,1fr)]">
+    <section className="grid grid-cols-1 gap-x-8 gap-y-4 border-t border-line py-6 sm:grid-cols-[130px_minmax(0,1fr)]">
       <h3 className="font-medium">{title}</h3>
       <div className="grid gap-4">{children}</div>
     </section>
@@ -134,7 +136,7 @@ function PasswordField({
 }) {
   const problem = passwordProblem(value, rules)
   return (
-    <Field label={required ? 'Passwort' : 'Neues Passwort'} hint={problem ?? rulesText(rules)}>
+    <Field label={required ? t`Passwort` : t`Neues Passwort`} hint={problem ?? rulesText(rules)}>
       {(id) => (
         <span className="flex items-center gap-2">
           <Input
@@ -142,14 +144,12 @@ function PasswordField({
             required={required}
             value={value}
             autoComplete="new-password"
-            placeholder={required ? undefined : 'Leer lassen, um es zu behalten'}
+            placeholder={required ? undefined : t`Leer lassen, um es zu behalten`}
             onChange={(event) => onChange(event.target.value)}
             className="min-w-0 flex-1 font-mono text-xs"
           />
-          {value && <CopyButton text={value} label="Passwort kopieren" />}
-          <Button icon={<Dices size={15} />} className="h-9" onClick={() => onChange(createPassword(rules))}>
-            Erzeugen
-          </Button>
+          {value && <CopyButton text={value} label={t`Passwort kopieren`} />}
+          <Button icon={<Dices size={15} />} className="h-9" onClick={() => onChange(createPassword(rules))}>{t`Erzeugen`}</Button>
         </span>
       )}
     </Field>
@@ -168,6 +168,7 @@ export function MailboxForm({
   onClose: () => void
 }) {
   const go = useGo()
+  const server = useServer()
   const [start] = useState(() => draftOf(box, data, domain))
   const [draft, setDraft] = useState(start)
   const [error, setError] = useState<string | null>(null)
@@ -175,7 +176,7 @@ export function MailboxForm({
   const set = (patch: Partial<Draft>) => setDraft((before) => ({ ...before, ...patch }))
   const home = data.domains.find((entry) => entry.name === (box?.domain ?? draft.domain))
   const most = box ? box.quotaMax : (home?.quotaLeft ?? 0)
-  const external = box !== null && box.login !== 'mailcow'
+  const external = box !== null && server.kind === 'mailcow' && box.login !== 'mailcow'
   const dirty = JSON.stringify(start) !== JSON.stringify(draft)
   const byDomain = home?.route ? data.routes.find((route) => route.id === home.route) : undefined
 
@@ -193,7 +194,7 @@ export function MailboxForm({
   const run = (force: boolean) =>
     save.mutate(force, {
       onSuccess: () => {
-        notify(box ? 'Postfach gespeichert' : 'Postfach angelegt', box?.address ?? `${draft.local.trim()}@${draft.domain}`)
+        notify(box ? t`Postfach gespeichert` : t`Postfach angelegt`, box?.address ?? `${draft.local.trim()}@${draft.domain}`)
         onClose()
       },
       onError: (failure) => {
@@ -206,9 +207,9 @@ export function MailboxForm({
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
     const quota = Number(draft.quota.replace(',', '.'))
-    if (!Number.isFinite(quota) || quota < 0) return setError('Der Speicher muss eine Zahl sein')
+    if (!Number.isFinite(quota) || quota < 0) return setError(t`Der Speicher muss eine Zahl sein`)
     const problem = passwordProblem(draft.password, data.password)
-    if (problem) return setError(`Passwort: ${problem}`)
+    if (problem) return setError(t`Passwort: ${problem}`)
     setError(null)
     run(false)
   }
@@ -219,29 +220,31 @@ export function MailboxForm({
         <header className="pt-6 pb-6">
           <h2 className="text-lg font-medium break-all">{box.address}</h2>
           <div className="mt-4 max-w-80">
-            <Meter share={box.quota > 0 ? box.used / box.quota : 0} label="Speicher" />
+            <Meter share={box.quota > 0 ? box.used / box.quota : 0} label={t`Speicher`} />
             <p className="num mt-1.5 text-sm text-soft">
-              {bytes(box.used)} {box.quota > 0 ? `von ${bytes(box.quota)}, ${percent(box.used / box.quota, 0)}` : 'ohne Grenze'},{' '}
-              {count(box.messages)} Nachrichten
+              {bytes(box.used)} {box.quota > 0 ? t`von ${bytes(box.quota)}, ${percent(box.used / box.quota, 0)}` : t`ohne Grenze`}
+              {server.can('mailbox_details') && `, ${plural(box.messages, t`Nachricht`, t`Nachrichten`)}`}
             </p>
           </div>
           <Facts
             className="mt-5"
             items={[
-              ['Zuletzt IMAP', box.lastImap ? ago(box.lastImap) : 'nie'],
-              ['Zuletzt SMTP', box.lastSmtp ? ago(box.lastSmtp) : 'nie'],
-              ...(box.created ? ([['Angelegt', date(Date.parse(box.created.replace(' ', 'T')))]] as [string, ReactNode][]) : []),
+              ...(server.can('mailbox_details')
+                ? ([
+                    [t`Zuletzt IMAP`, box.lastImap ? ago(box.lastImap) : t`nie`],
+                    [t`Zuletzt SMTP`, box.lastSmtp ? ago(box.lastSmtp) : t`nie`],
+                  ] as [string, ReactNode][])
+                : []),
+              ...(box.created ? ([[t`Angelegt`, date(Date.parse(box.created.replace(' ', 'T')))]] as [string, ReactNode][]) : []),
             ]}
           />
-          <Button className="mt-5" onClick={() => go('/nachrichten', { q: box.address })}>
-            Nachrichten ansehen
-          </Button>
+          <Button className="mt-5" onClick={() => go('/nachrichten', { q: box.address })}>{t`Nachrichten ansehen`}</Button>
         </header>
       )}
 
-      <Group title="Allgemein">
+      <Group title={t`Allgemein`}>
         {!box && (
-          <Field label="Adresse">
+          <Field label={t`Adresse`}>
             {(id) => (
               <span className="flex flex-wrap items-center gap-2">
                 <Input
@@ -250,13 +253,13 @@ export function MailboxForm({
                   value={draft.local}
                   placeholder="emi"
                   pattern="[^@\s]+"
-                  title="Der Teil vor dem @"
+                  title={t`Der Teil vor dem @`}
                   onChange={(event) => set({ local: event.target.value })}
                   className="w-44 max-sm:w-full"
                 />
                 <span className="text-faint">@</span>
                 <Select
-                  label="Domain"
+                  label={t`Domain`}
                   className="h-9"
                   value={draft.domain}
                   options={data.domains.map((entry) => ({ value: entry.name, label: entry.name }))}
@@ -269,14 +272,20 @@ export function MailboxForm({
             )}
           </Field>
         )}
-        <Field label="Name">
+        <Field label={t`Name`}>
           {(id) => (
             <Input id={id} value={draft.name} maxLength={200} placeholder="Emi" onChange={(event) => set({ name: event.target.value })} />
           )}
         </Field>
         <Field
-          label="Speicher"
-          hint={most > 0 ? `Höchstens ${bytes(most)} in dieser Domain${box ? '' : ', 0 bedeutet ohne Grenze'}` : '0 bedeutet ohne Grenze'}
+          label={t`Speicher`}
+          hint={
+            most === 0
+              ? t`0 bedeutet ohne Grenze`
+              : box
+                ? t`Höchstens ${bytes(most)} in dieser Domain`
+                : t`Höchstens ${bytes(most)} in dieser Domain, 0 bedeutet ohne Grenze`
+          }
         >
           {(id) => (
             <span className="flex items-center gap-2.5 text-sm text-soft">
@@ -288,78 +297,86 @@ export function MailboxForm({
                 onChange={(event) => set({ quota: event.target.value })}
                 className="num w-24 text-right text-ink"
               />
-              GB
+              {t`GB`}
             </span>
           )}
         </Field>
-        <Toggle
-          label="Aktiv"
-          hint="Ausgeschaltet nimmt das Postfach nichts mehr an und niemand kann sich anmelden."
-          checked={draft.active}
-          onChange={(active) => set({ active })}
-        />
+        {server.can('mailbox_details') && (
+          <Toggle
+            label={t`Aktiv`}
+            hint={t`Ausgeschaltet nimmt das Postfach nichts mehr an und niemand kann sich anmelden.`}
+            checked={draft.active}
+            onChange={(active) => set({ active })}
+          />
+        )}
       </Group>
 
-      <Group title="Anmeldung">
+      <Group title={t`Anmeldung`}>
         {external ? (
-          <p className="text-sm text-soft">Die Anmeldung läuft über {box.login}. Das Passwort änderst du dort.</p>
+          <p className="text-sm text-soft">{t`Die Anmeldung läuft über ${box.login}. Das Passwort änderst du dort.`}</p>
         ) : (
           <>
             <PasswordField value={draft.password} rules={data.password} required={!box} onChange={(password) => set({ password })} />
-            <Toggle
-              label="Neues Passwort verlangen"
-              hint="Beim nächsten Anmelden in Mailcow muss ein eigenes Passwort gesetzt werden."
-              checked={draft.forcePassword}
-              onChange={(forcePassword) => set({ forcePassword })}
-            />
+            {server.can('protocols') && (
+              <Toggle
+                label={t`Neues Passwort verlangen`}
+                hint={t`Beim nächsten Anmelden in Mailcow muss ein eigenes Passwort gesetzt werden.`}
+                checked={draft.forcePassword}
+                onChange={(forcePassword) => set({ forcePassword })}
+              />
+            )}
           </>
         )}
       </Group>
 
-      <Group title="Zugriff">
-        {PROTOCOLS.map((entry) => (
-          <Toggle
-            key={entry.id}
-            label={entry.title}
-            hint={entry.hint}
-            checked={draft.protocols.includes(entry.id)}
-            onChange={(checked) =>
-              set({ protocols: checked ? [...draft.protocols, entry.id] : draft.protocols.filter((id) => id !== entry.id) })
-            }
-          />
-        ))}
-        <Toggle label="Webmail" hint="SOGo im Browser" checked={draft.webmail} onChange={(webmail) => set({ webmail })} />
-      </Group>
+      {server.can('protocols') && (
+        <Group title={t`Zugriff`}>
+          {PROTOCOLS.map((entry) => (
+            <Toggle
+              key={entry.id}
+              label={entry.title}
+              hint={entry.hint}
+              checked={draft.protocols.includes(entry.id)}
+              onChange={(checked) =>
+                set({ protocols: checked ? [...draft.protocols, entry.id] : draft.protocols.filter((id) => id !== entry.id) })
+              }
+            />
+          ))}
+          <Toggle label={t`Webmail`} hint={t`SOGo im Browser`} checked={draft.webmail} onChange={(webmail) => set({ webmail })} />
+        </Group>
+      )}
 
-      <Group title="Versand">
-        <Field label="Versandweg" hint="Gilt nur für dieses Postfach und geht vor der Einstellung der Domain.">
+      <Group title={t`Versand`}>
+        <Field label={t`Versandweg`} hint={t`Gilt nur für dieses Postfach und geht vor der Einstellung der Domain.`}>
           {() => (
             <Select
-              label="Versandweg"
+              label={t`Versandweg`}
               className="h-9 w-full sm:w-80"
               value={draft.route}
               onChange={(route) => set({ route })}
               options={[
-                { value: '0', label: 'Wie die Domain', hint: byDomain ? routeTitle(byDomain.host) : 'Direkt vom eigenen Server' },
+                { value: '0', label: t`Wie die Domain`, hint: say(byDomain ? routeTitle(byDomain.host) : t`Direkt vom eigenen Server`) },
                 ...data.routes.map((route) => ({
                   value: String(route.id),
-                  label: routeTitle(route.host),
-                  hint: `${route.host}:${route.port}${route.active ? '' : ', ausgeschaltet'}`,
+                  label: say(routeTitle(route.host)),
+                  hint: route.active ? `${route.host}:${route.port}` : t`${`${route.host}:${route.port}`}, ausgeschaltet`,
                 })),
               ]}
             />
           )}
         </Field>
-        <Toggle
-          label="Eigenes Sendelimit"
-          hint={
-            box?.limit && box.limitInherited
-              ? `Ohne eigenes Limit gilt das der Domain: ${count(box.limit.value)} ${FRAMES.find((entry) => entry.value === box.limit!.frame)?.label ?? ''}`
-              : 'Bremst den Versand, falls jemand das Passwort errät.'
-          }
-          checked={draft.limited}
-          onChange={(limited) => set({ limited })}
-        />
+        {server.can('limits') && (
+          <Toggle
+            label={t`Eigenes Sendelimit`}
+            hint={
+              box?.limit && box.limitInherited
+                ? t`Ohne eigenes Limit gilt das der Domain: ${count(box.limit.value)} ${FRAMES.find((entry) => entry.value === box.limit!.frame)?.label ?? ''}`
+                : t`Bremst den Versand, falls jemand das Passwort errät.`
+            }
+            checked={draft.limited}
+            onChange={(limited) => set({ limited })}
+          />
+        )}
         {draft.limited && (
           <div className="flex items-center gap-2.5 text-sm text-soft">
             <Input
@@ -367,44 +384,44 @@ export function MailboxForm({
               required
               min={1}
               max={1_000_000}
-              aria-label="Nachrichten"
+              aria-label={t`Nachrichten`}
               value={draft.limit}
               onChange={(event) => set({ limit: event.target.value })}
               className="num w-24 text-right text-ink"
             />
-            Nachrichten
-            <Select label="Zeitraum" className="h-9" value={draft.frame} options={FRAMES} onChange={(frame) => set({ frame })} />
+            {t`Nachrichten`}
+            <Select label={t`Zeitraum`} className="h-9" value={draft.frame} options={FRAMES} onChange={(frame) => set({ frame })} />
           </div>
         )}
-        <Toggle
-          label="Nur verschlüsselt senden"
-          hint="Server ohne TLS bekommen dann keine E-Mail mehr von diesem Postfach."
-          checked={draft.forceTlsOut}
-          onChange={(forceTlsOut) => set({ forceTlsOut })}
-        />
-        <Toggle
-          label="Nur verschlüsselt empfangen"
-          hint="E-Mails von Servern ohne TLS werden abgewiesen."
-          checked={draft.forceTlsIn}
-          onChange={(forceTlsIn) => set({ forceTlsIn })}
-        />
+        {server.can('tls_policy') && (
+          <>
+            <Toggle
+              label={t`Nur verschlüsselt senden`}
+              hint={t`Server ohne TLS bekommen dann keine E-Mail mehr von diesem Postfach.`}
+              checked={draft.forceTlsOut}
+              onChange={(forceTlsOut) => set({ forceTlsOut })}
+            />
+            <Toggle
+              label={t`Nur verschlüsselt empfangen`}
+              hint={t`E-Mails von Servern ohne TLS werden abgewiesen.`}
+              checked={draft.forceTlsIn}
+              onChange={(forceTlsIn) => set({ forceTlsIn })}
+            />
+          </>
+        )}
       </Group>
 
       <footer className="sticky -bottom-16 -mx-5 -mb-16 flex flex-wrap items-center gap-2 border-t border-line bg-black px-5 py-4 sm:-mx-8 sm:px-8">
         {box && (
           <span className="mr-auto">
             <Confirm
-              trigger={
-                <Button look="danger" busy={remove.isPending}>
-                  Löschen
-                </Button>
-              }
-              title={`${box.address} löschen?`}
-              text={`Das Postfach verschwindet mit allen ${count(box.messages)} Nachrichten, Kalendern und Kontakten. Das lässt sich in Relais nicht rückgängig machen. Aliasse, die nur hierher führen, werden mitgelöscht.`}
-              action="Postfach löschen"
+              trigger={<Button look="danger" busy={remove.isPending}>{t`Löschen`}</Button>}
+              title={t`${box.address} löschen?`}
+              text={t`Das Postfach verschwindet mit allen Nachrichten, Kalendern und Kontakten. Das lässt sich in Relais nicht rückgängig machen. Aliasse, die nur hierher führen, werden mitgelöscht.`}
+              action={t`Postfach löschen`}
               onConfirm={() =>
                 remove.mutateAsync(undefined).then(() => {
-                  notify('Postfach gelöscht', box.address)
+                  notify(t`Postfach gelöscht`, box.address)
                   onClose()
                 }, complain)
               }
@@ -417,11 +434,9 @@ export function MailboxForm({
           </p>
         )}
         <span className="ml-auto flex gap-2">
-          <Button look="quiet" onClick={onClose}>
-            Abbrechen
-          </Button>
+          <Button look="quiet" onClick={onClose}>{t`Abbrechen`}</Button>
           <Button type="submit" look="solid" disabled={!dirty} busy={save.isPending}>
-            {box ? 'Speichern' : 'Postfach anlegen'}
+            {box ? t`Speichern` : t`Postfach anlegen`}
           </Button>
         </span>
       </footer>

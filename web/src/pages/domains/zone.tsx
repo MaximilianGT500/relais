@@ -5,6 +5,7 @@ import { absoluteName, canonical, checkRecord, relativeName, toZoneText, type Re
 import { useAdmin } from '../../app/session.tsx'
 import { useApi } from '../../lib/api.ts'
 import { plural } from '../../lib/format.ts'
+import { say, t } from '../../lib/i18n.ts'
 import { Button, Field, Input, SearchField, Select, Switch, Tip } from '../../ui/controls.tsx'
 import { Empty, Loaded } from '../../ui/layout.tsx'
 import { CheckMark } from '../../ui/marks.tsx'
@@ -31,33 +32,33 @@ interface Part {
 const PARTS: Record<string, Part[]> = {
   A: [{ key: 'value', label: 'IPv4-Adresse', placeholder: '203.0.113.25' }],
   AAAA: [{ key: 'value', label: 'IPv6-Adresse', placeholder: '2001:db8::25' }],
-  CNAME: [{ key: 'value', label: 'Ziel', placeholder: 'mail.example.com' }],
-  NS: [{ key: 'value', label: 'Nameserver', placeholder: 'ns1.example.com' }],
+  CNAME: [{ key: 'value', label: t`Ziel`, placeholder: 'mail.example.com' }],
+  NS: [{ key: 'value', label: t`Nameserver`, placeholder: 'ns1.example.com' }],
   MX: [
-    { key: 'priority', label: 'Priorität', placeholder: '10', narrow: true },
-    { key: 'value', label: 'Mailserver', placeholder: 'mail.example.com' },
+    { key: 'priority', label: t`Priorität`, placeholder: '10', narrow: true },
+    { key: 'value', label: t`Mailserver`, placeholder: 'mail.example.com' },
   ],
-  TXT: [{ key: 'value', label: 'Text', area: true }],
+  TXT: [{ key: 'value', label: t`Text`, area: true }],
   SRV: [
-    { key: 'priority', label: 'Priorität', placeholder: '0', narrow: true },
-    { key: 'weight', label: 'Gewicht', placeholder: '1', narrow: true },
-    { key: 'port', label: 'Port', placeholder: '443', narrow: true },
-    { key: 'value', label: 'Ziel', placeholder: 'mail.example.com' },
+    { key: 'priority', label: t`Priorität`, placeholder: '0', narrow: true },
+    { key: 'weight', label: t`Gewicht`, placeholder: '1', narrow: true },
+    { key: 'port', label: t`Port`, placeholder: '443', narrow: true },
+    { key: 'value', label: t`Ziel`, placeholder: 'mail.example.com' },
   ],
   CAA: [
     {
       key: 'tag',
-      label: 'Regel',
+      label: t`Regel`,
       options: [
-        { value: 'issue', label: 'Zertifikate (issue)' },
-        { value: 'issuewild', label: 'Wildcard-Zertifikate (issuewild)' },
-        { value: 'issuemail', label: 'S/MIME-Zertifikate (issuemail)' },
-        { value: 'iodef', label: 'Meldungen an (iodef)' },
+        { value: 'issue', label: t`Zertifikate (issue)` },
+        { value: 'issuewild', label: t`Wildcard-Zertifikate (issuewild)` },
+        { value: 'issuemail', label: t`S/MIME-Zertifikate (issuemail)` },
+        { value: 'iodef', label: t`Meldungen an (iodef)` },
       ],
     },
-    { key: 'value', label: 'Wert', placeholder: 'letsencrypt.org' },
+    { key: 'value', label: t`Wert`, placeholder: 'letsencrypt.org' },
   ],
-  TLSA: [{ key: 'value', label: 'Wert', placeholder: '3 1 1 …', area: true }],
+  TLSA: [{ key: 'value', label: t`Wert`, placeholder: '3 1 1 …', area: true }],
 }
 
 function takeApart(type: string, value: string): Record<string, string> {
@@ -99,7 +100,7 @@ function RecordForm({ row, view, hostname, onClose }: { row: Row | null; view: Z
     event.preventDefault()
     const value = putTogether(type, parts)
     const problem = checkRecord(type, name, value, view.zone)
-    setError(problem)
+    setError(say(problem))
     if (problem) return
     const settings = {
       ...(info.ttl ? { ttl: ttl === 'auto' ? null : Number(ttl) } : {}),
@@ -115,11 +116,11 @@ function RecordForm({ row, view, hostname, onClose }: { row: Row | null; view: Z
 
   return (
     <form onSubmit={submit} className="grid gap-4">
-      <div className="grid gap-4 sm:grid-cols-[120px_minmax(0,1fr)]">
-        <Field label="Typ">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[120px_minmax(0,1fr)]">
+        <Field label={t`Typ`}>
           {() => (
             <Select
-              label="Typ"
+              label={t`Typ`}
               className="h-9"
               value={type}
               options={info.types.map((value) => ({ value, label: value }))}
@@ -130,7 +131,7 @@ function RecordForm({ row, view, hostname, onClose }: { row: Row | null; view: Z
             />
           )}
         </Field>
-        <Field label="Name" hint={`Leer lassen für ${view.zone} selbst`}>
+        <Field label={t`Name`} hint={t`Leer lassen für ${view.zone} selbst`}>
           {(id) => (
             <span className="flex h-9 items-center rounded-md border border-edge pr-3 focus-within:border-faint hover:border-faint">
               <Input
@@ -181,21 +182,21 @@ function RecordForm({ row, view, hostname, onClose }: { row: Row | null; view: Z
       </div>
       {info.ttl && (
         <Field
-          label="Gültigkeit (TTL)"
+          label={t`Gültigkeit (TTL)`}
           hint={
             row && row.set.values.length > 1
-              ? `Gilt für alle ${row.set.values.length} Werte vom Typ ${row.set.type} unter diesem Namen`
-              : 'So lange merken sich andere Server die Antwort'
+              ? t`Gilt für alle ${row.set.values.length} Werte vom Typ ${row.set.type} unter diesem Namen`
+              : t`So lange merken sich andere Server die Antwort`
           }
         >
           {() => (
             <Select
-              label="Gültigkeit"
+              label={t`Gültigkeit`}
               className="h-9 w-full sm:w-52"
               value={ttl}
               onChange={setTtl}
               options={[
-                ...(info.auto ? [{ value: 'auto', label: 'Automatisch' }] : []),
+                ...(info.auto ? [{ value: 'auto', label: t`Automatisch` }] : []),
                 ...choices.map((value) => ({ value: String(value), label: ttlTitle(value) })),
               ]}
             />
@@ -205,18 +206,16 @@ function RecordForm({ row, view, hostname, onClose }: { row: Row | null; view: Z
       {proxy && (
         <div className="flex items-start justify-between gap-6">
           <div>
-            <div className="text-sm font-medium">Über den Proxy von {info.title} leiten</div>
-            <div className="max-w-prose text-xs text-faint">
-              Nur für Websites. Für alles, was mit E-Mail zu tun hat, muss der Proxy aus sein.
-            </div>
+            <div className="text-sm font-medium">{t`Über den Proxy von ${info.title} leiten`}</div>
+            <div className="max-w-prose text-xs text-faint">{t`Nur für Websites. Für alles, was mit E-Mail zu tun hat, muss der Proxy aus sein.`}</div>
           </div>
-          <Switch label="Proxy" checked={proxied} onChange={setProxied} />
+          <Switch label={t`Proxy`} checked={proxied} onChange={setProxied} />
         </div>
       )}
       {proxy && proxied && name === hostname && (
         <p className="flex items-start gap-2 text-sm text-wait">
           <CheckMark state="warn" className="mt-1" />
-          Über diesen Namen läuft dein Mailserver. Mit Proxy kommt keine E-Mail mehr an.
+          {t`Über diesen Namen läuft dein Mailserver. Mit Proxy kommt keine E-Mail mehr an.`}
         </p>
       )}
       {error && (
@@ -230,16 +229,10 @@ function RecordForm({ row, view, hostname, onClose }: { row: Row | null; view: Z
             look="danger"
             className="mr-auto"
             onClick={() => setEdits([{ type: row.set.type, name: row.set.name, remove: [row.value], add: [] }])}
-          >
-            Löschen
-          </Button>
+          >{t`Löschen`}</Button>
         )}
-        <Button look="quiet" className={row ? undefined : 'ml-auto'} onClick={onClose}>
-          Abbrechen
-        </Button>
-        <Button type="submit" look="solid">
-          Änderung ansehen
-        </Button>
+        <Button look="quiet" className={row ? undefined : 'ml-auto'} onClick={onClose}>{t`Abbrechen`}</Button>
+        <Button type="submit" look="solid">{t`Änderung ansehen`}</Button>
       </div>
     </form>
   )
@@ -280,7 +273,7 @@ function Records({ view, hostname, reload, busy }: { view: ZoneView; hostname: s
   const columns: Column<Row>[] = [
     {
       key: 'name',
-      title: 'Name',
+      title: t`Name`,
       className: 'w-[30%] max-sm:w-[42%]',
       cell: 'font-mono text-xs',
       render: (row) => (
@@ -289,9 +282,9 @@ function Records({ view, hostname, reload, busy }: { view: ZoneView; hostname: s
             {relativeName(row.set.name, view.zone) || <span className="text-faint">{view.zone}</span>}
           </span>
           {row.set.locked && (
-            <Tip text={row.set.locked}>
+            <Tip text={say(row.set.locked)}>
               <span className="text-faint">
-                <Lock size={12} aria-label={row.set.locked} />
+                <Lock size={12} aria-label={say(row.set.locked)} />
               </span>
             </Tip>
           )}
@@ -299,10 +292,10 @@ function Records({ view, hostname, reload, busy }: { view: ZoneView; hostname: s
       ),
       sort: (row) => relativeName(row.set.name, view.zone),
     },
-    { key: 'type', title: 'Typ', className: 'w-[72px]', cell: 'text-soft', render: (row) => row.set.type, sort: (row) => row.set.type },
+    { key: 'type', title: t`Typ`, className: 'w-[72px]', cell: 'text-soft', render: (row) => row.set.type, sort: (row) => row.set.type },
     {
       key: 'value',
-      title: 'Wert',
+      title: t`Wert`,
       cell: 'font-mono text-xs text-soft',
       className: 'max-sm:pr-0',
       render: (row) => <span title={row.value.length > 60 ? row.value : undefined}>{row.value}</span>,
@@ -324,20 +317,20 @@ function Records({ view, hostname, reload, busy }: { view: ZoneView; hostname: s
       ? [
           {
             key: 'proxy',
-            title: 'Proxy',
+            title: t`Proxy`,
             align: 'right' as const,
             className: 'w-16 max-md:hidden',
             render: (row: Row) =>
               row.set.proxied ? (
                 row.set.name === hostname ? (
-                  <Tip text="Mit Proxy kommt an diesem Namen keine E-Mail an">
-                    <span className="text-fail">an</span>
+                  <Tip text={t`Mit Proxy kommt an diesem Namen keine E-Mail an`}>
+                    <span className="text-fail">{t`an`}</span>
                   </Tip>
                 ) : (
-                  'an'
+                  t`an`
                 )
               ) : (
-                <span className="text-faint">{row.set.proxied === null ? '' : 'aus'}</span>
+                <span className="text-faint">{row.set.proxied === null ? '' : t`aus`}</span>
               ),
           },
         ]
@@ -346,49 +339,45 @@ function Records({ view, hostname, reload, busy }: { view: ZoneView; hostname: s
   return (
     <>
       <div className="mb-5 flex flex-wrap items-center gap-2">
-        <SearchField value={text} onChange={setText} placeholder="Eintrag suchen" className="w-full sm:w-64" />
+        <SearchField value={text} onChange={setText} placeholder={t`Eintrag suchen`} className="w-full sm:w-64" />
         <Select
-          label="Typ"
+          label={t`Typ`}
           value={type}
           onChange={setType}
-          options={[{ value: 'all', label: 'Alle Typen' }, ...types.map((value) => ({ value, label: value }))]}
+          options={[{ value: 'all', label: t`Alle Typen` }, ...types.map((value) => ({ value, label: value }))]}
         />
         <span className="ml-auto flex flex-wrap items-center gap-2">
-          <Tip text="Neu laden">
-            <Button look="quiet" aria-label="Zone neu laden" icon={<RefreshCw size={14} />} busy={busy} onClick={reload} />
+          <Tip text={t`Neu laden`}>
+            <Button look="quiet" aria-label={t`Zone neu laden`} icon={<RefreshCw size={14} />} busy={busy} onClick={reload} />
           </Tip>
-          <Tip text="Als Zonendatei speichern">
-            <Button look="quiet" aria-label="Als Zonendatei speichern" icon={<Download size={14} />} onClick={() => save(view)} />
+          <Tip text={t`Als Zonendatei speichern`}>
+            <Button look="quiet" aria-label={t`Als Zonendatei speichern`} icon={<Download size={14} />} onClick={() => save(view)} />
           </Tip>
-          {writable && (
-            <Button icon={<Plus size={14} />} onClick={() => setEditing('new')}>
-              Eintrag anlegen
-            </Button>
-          )}
+          {writable && <Button icon={<Plus size={14} />} onClick={() => setEditing('new')}>{t`Eintrag anlegen`}</Button>}
         </span>
       </div>
       {shown.length === 0 ? (
-        <Empty title="Kein Eintrag passt zu dieser Suche" />
+        <Empty title={t`Kein Eintrag passt zu dieser Suche`} />
       ) : (
         <Table
           dense
           fixed
-          label={`Einträge der Zone ${view.zone}`}
+          label={t`Einträge der Zone ${view.zone}`}
           rows={shown}
           columns={columns}
           id={(row) => row.key}
           {...(writable
-            ? { onOpen: (row: Row) => (row.set.locked ? notify('Dieser Eintrag ist gesperrt', row.set.locked) : setEditing(row)) }
+            ? { onOpen: (row: Row) => (row.set.locked ? notify(t`Dieser Eintrag ist gesperrt`, say(row.set.locked)) : setEditing(row)) }
             : {})}
         />
       )}
       <p className="mt-4 text-sm text-faint">
-        {plural(rows.length, 'Eintrag', 'Einträge')} in der Zone {view.zone} bei {view.account.name}
+        {t`${plural(rows.length, t`DNS-Eintrag`, t`DNS-Einträge`)} in der Zone ${view.zone} bei ${view.account.name}`}
       </p>
       <Dialog
         open={editing !== null}
         onClose={() => setEditing(null)}
-        title={editing === 'new' ? 'Eintrag anlegen' : 'Eintrag bearbeiten'}
+        title={editing === 'new' ? t`Eintrag anlegen` : t`Eintrag bearbeiten`}
         width="max-w-2xl"
       >
         {editing && (

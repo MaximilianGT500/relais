@@ -1,3 +1,5 @@
+import { Problem } from './problem.ts'
+import { m, type Text } from './speech.ts'
 export const EDITABLE = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'SRV', 'CAA', 'TLSA', 'NS'] as const
 export type EditableType = (typeof EDITABLE)[number]
 
@@ -7,7 +9,7 @@ export interface ZoneSet {
   ttl: number | null
   values: string[]
   proxied: boolean | null
-  locked: string | null
+  locked: Text | null
 }
 
 export interface RecordEdit {
@@ -143,46 +145,48 @@ export function toZoneText(type: string, value: string): string {
   return value
 }
 
-export function checkRecord(type: string, name: string, value: string, zone: string): string | null {
-  if (!isEditable(type)) return `Einträge vom Typ ${type} lassen sich hier nicht ändern`
-  if (!isUnder(name, zone)) return `${name} gehört nicht zur Zone ${zone}`
+export function checkRecord(type: string, name: string, value: string, zone: string): Text | null {
+  if (!isEditable(type)) return m`Einträge vom Typ ${type} lassen sich hier nicht ändern`
+  if (!isUnder(name, zone)) return m`${name} gehört nicht zur Zone ${zone}`
   const label = relativeName(name, zone)
   if (label && !label.split('.').every((part, index) => LABEL.test(part) || (index === 0 && part === '*')))
-    return 'Der Name enthält unerlaubte Zeichen'
-  if (value.trim() === '') return 'Der Wert fehlt'
+    return m`Der Name enthält unerlaubte Zeichen`
+  if (value.trim() === '') return m`Der Wert fehlt`
   const parts = value.split(' ')
   const number = (text: string | undefined, max: number) => /^\d+$/.test(text ?? '') && Number(text) <= max
   switch (type) {
     case 'A':
-      return isIp4(value) ? null : 'Das ist keine IPv4-Adresse'
+      return isIp4(value) ? null : m`Das ist keine IPv4-Adresse`
     case 'AAAA':
-      return shortIp6(value) ? null : 'Das ist keine IPv6-Adresse'
+      return shortIp6(value) ? null : m`Das ist keine IPv6-Adresse`
     case 'CNAME':
-      if (!label) return 'An der Hauptdomain selbst ist kein CNAME erlaubt'
-      return isHost(value) ? null : 'Das Ziel muss ein vollständiger Hostname sein'
+      if (!label) return m`An der Hauptdomain selbst ist kein CNAME erlaubt`
+      return isHost(value) ? null : m`Das Ziel muss ein vollständiger Hostname sein`
     case 'NS':
-      if (!label) return 'Die Nameserver der Hauptdomain änderst du beim Registrar'
-      return isHost(value) ? null : 'Das Ziel muss ein vollständiger Hostname sein'
+      if (!label) return m`Die Nameserver der Hauptdomain änderst du beim Registrar`
+      return isHost(value) ? null : m`Das Ziel muss ein vollständiger Hostname sein`
     case 'MX':
-      if (parts.length !== 2 || !number(parts[0], 65535)) return 'Erwartet werden Priorität und Server, zum Beispiel „10 mail.example.com“'
-      return isHost(parts[1]!) || value === '0 .' ? null : 'Der Server muss ein Hostname sein, keine IP-Adresse'
+      if (parts.length !== 2 || !number(parts[0], 65535)) return m`Erwartet werden Priorität und Server, zum Beispiel „10 mail.example.com“`
+      return isHost(parts[1]!) || value === '0 .' ? null : m`Der Server muss ein Hostname sein, keine IP-Adresse`
     case 'SRV':
       if (parts.length !== 4 || !parts.slice(0, 3).every((part) => number(part, 65535)))
-        return 'Erwartet werden Priorität, Gewicht, Port und Ziel'
-      return isHost(parts[3]!) || parts[3] === '.' ? null : 'Das Ziel muss ein Hostname sein'
+        return m`Erwartet werden Priorität, Gewicht, Port und Ziel`
+      return isHost(parts[3]!) || parts[3] === '.' ? null : m`Das Ziel muss ein Hostname sein`
     case 'CAA':
       return /^(0|128) (issue|issuewild|issuemail|iodef) "[^"]*"$/.test(value)
         ? null
-        : 'Erwartet wird zum Beispiel „0 issue "letsencrypt.org"“'
+        : m`Erwartet wird zum Beispiel „0 issue "letsencrypt.org"“`
     case 'TLSA':
-      return /^[0-3] [01] [0-2] (?:[0-9a-f]{2})+$/.test(value) ? null : 'Erwartet wird zum Beispiel „3 1 1“ und ein Prüfwert in Hexadezimal'
+      return /^[0-3] [01] [0-2] (?:[0-9a-f]{2})+$/.test(value)
+        ? null
+        : m`Erwartet wird zum Beispiel „3 1 1“ und ein Prüfwert in Hexadezimal`
     case 'TXT':
-      if (/[\u0000-\u001f\u007f]/.test(value)) return 'Der Text enthält Zeilenumbrüche oder Steuerzeichen'
-      return value.length <= 4000 ? null : 'Der Text ist zu lang'
+      if (/[\u0000-\u001f\u007f]/.test(value)) return m`Der Text enthält Zeilenumbrüche oder Steuerzeichen`
+      return value.length <= 4000 ? null : m`Der Text ist zu lang`
   }
 }
 
-export class PlanProblem extends Error {}
+export class PlanProblem extends Problem {}
 
 const keyOf = (name: string, type: string) => `${type} ${name}`
 
@@ -206,7 +210,7 @@ export function planEdits(sets: ZoneSet[], edits: RecordEdit[], fallbackTtl: num
     const { remove } = edit
     if (Array.isArray(remove)) {
       const lost = remove.find((value) => !plan.after.includes(value))
-      if (lost !== undefined) throw new PlanProblem(`Den Eintrag „${lost}“ gibt es so nicht mehr. Lade die Zone neu.`)
+      if (lost !== undefined) throw new PlanProblem(m`Den Eintrag „${lost}“ gibt es so nicht mehr. Lade die Zone neu.`)
     }
     const goes = (value: string) =>
       Array.isArray(remove) ? remove.includes(value) : value.toLowerCase().startsWith(remove.prefix.toLowerCase())
@@ -235,11 +239,11 @@ export function planEdits(sets: ZoneSet[], edits: RecordEdit[], fallbackTtl: num
     })
     const others = left.filter((type) => type !== 'CNAME' && type !== 'RRSIG' && type !== 'NSEC')
     if (left.includes('CNAME') && others.length > 0)
-      throw new PlanProblem(`${name} hat schon Einträge vom Typ ${others.join(', ')}. Ein CNAME darf nicht daneben stehen.`)
-    if ((planned.get(keyOf(name, 'CNAME'))?.after.length ?? 0) > 1) throw new PlanProblem(`${name} darf nur einen CNAME haben`)
+      throw new PlanProblem(m`${name} hat schon Einträge vom Typ ${others.join(', ')}. Ein CNAME darf nicht daneben stehen.`)
+    if ((planned.get(keyOf(name, 'CNAME'))?.after.length ?? 0) > 1) throw new PlanProblem(m`${name} darf nur einen CNAME haben`)
     const texts = planned.get(keyOf(name, 'TXT'))?.after ?? []
     if (texts.filter((value) => /^v=spf1\b/i.test(value)).length > 1)
-      throw new PlanProblem(`${name} hätte dann zwei SPF-Einträge, erlaubt ist nur einer`)
+      throw new PlanProblem(m`${name} hätte dann zwei SPF-Einträge, erlaubt ist nur einer`)
   }
   return changes
 }

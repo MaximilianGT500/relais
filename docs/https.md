@@ -6,10 +6,11 @@ Relais zeigt, wer wem schreibt. Im Internet gehört es deshalb hinter HTTPS. Wel
 | ---------------------------------------- | --------------------------------------------- |
 | Auf dem Server läuft noch kein Webserver | [Mitgeliefertes Caddy](#mitgeliefertes-caddy) |
 | Mailcow läuft auf demselben Server       | [Neben Mailcow](#neben-mailcow)               |
+| Stalwart läuft auf demselben Server      | [Neben Stalwart](#neben-stalwart)             |
 | Du hast schon einen Webserver            | [Eigener Webserver](#eigener-webserver)       |
 | Du willst nichts nach außen öffnen       | [SSH-Tunnel](#ssh-tunnel)                     |
 
-Für die ersten drei Wege brauchst du eine Domain wie `relais.example.com` mit einem A- oder AAAA-Eintrag auf deinen Server. Das [Installationsskript](installation.md#mit-dem-installationsskript) erkennt, welcher Weg passt, und richtet ihn ein.
+Für die ersten vier Wege brauchst du eine Domain wie `relais.example.com` mit einem A- oder AAAA-Eintrag auf deinen Server. Das [Installationsskript](installation.md#mit-dem-installationsskript) erkennt, welcher Weg passt, und richtet ihn ein.
 
 ## Mitgeliefertes Caddy
 
@@ -73,6 +74,22 @@ Das Skript ändert dabei zwei Dinge an Mailcow. Es legt `data/conf/nginx/relais.
 Hast du die Namen im Zertifikat schon in der Oberfläche von Mailcow gesetzt, gilt der Eintrag dort und nicht der aus der `mailcow.conf`. Ergänze die Domain dann unter **System › Konfiguration › Services › ACME**.
 
 Hält Relais an, läuft Mailcow normal weiter. Nur `relais.example.com` antwortet dann mit einem Fehler.
+
+## Neben Stalwart
+
+Stalwart nimmt Port 443 meist selbst, für seine Oberfläche und JMAP. Zwei Programme können sich den Port nicht teilen. Stell deshalb einen [eigenen Webserver](#eigener-webserver) davor, der beide Namen verteilt: `mail.example.com` geht an Stalwart, `relais.example.com` an Relais. Mit Caddy sieht das so aus, wenn die Oberfläche von Stalwart auf Port 8080 lauscht:
+
+```
+mail.example.com {
+	reverse_proxy 127.0.0.1:8080
+}
+
+relais.example.com {
+	reverse_proxy 127.0.0.1:8095
+}
+```
+
+Die Mail-Ports wie 25, 465 und 993 bleiben direkt bei Stalwart. Willst du nichts umbauen, öffnest du Relais über einen [SSH-Tunnel](#ssh-tunnel).
 
 ## Eigener Webserver
 

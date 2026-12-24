@@ -1,21 +1,33 @@
 import { createHmac } from 'node:crypto'
 import { createTransport } from 'nodemailer'
+import { m, type Language, type Speech, type Text } from '../../shared/speech.ts'
 import type { ChannelField, ChannelType, Severity } from '../../shared/types.ts'
 import { http, type HttpOptions } from '../lib/http.ts'
+import { Problem } from '../../shared/problem.ts'
 
-export interface Notice {
+export interface Notice<T = Text> {
   event: 'incident' | 'resolved' | 'bounces' | 'digest' | 'test'
   severity: Severity
-  title: string
-  detail: string
-  fields: [name: string, value: string][]
+  title: T
+  detail: T
+  fields: [name: T, value: T][]
   link: string | null
   at: number
 }
 
+export type Spoken = Notice<string> & { language: Language }
+
+export const spoken = (notice: Notice, speech: Speech): Spoken => ({
+  ...notice,
+  language: speech.language,
+  title: speech.say(notice.title),
+  detail: speech.say(notice.detail),
+  fields: notice.fields.map(([name, value]) => [speech.say(name), speech.say(value)]),
+})
+
 export type ChannelConfig = Record<string, string>
 
-const field = (key: string, label: string, placeholder = '', extra: Partial<ChannelField> = {}): ChannelField => ({
+const field = (key: string, label: Text, placeholder = '', extra: Partial<ChannelField> = {}): ChannelField => ({
   key,
   label,
   placeholder,
@@ -24,37 +36,37 @@ const field = (key: string, label: string, placeholder = '', extra: Partial<Chan
   ...extra,
 })
 
-export const CHANNELS: Record<ChannelType, { title: string; fields: ChannelField[] }> = {
-  discord: { title: 'Discord', fields: [field('url', 'Webhook-Adresse', 'https://discord.com/api/webhooks/…', { secret: true })] },
+export const CHANNELS: Record<ChannelType, { title: Text; fields: ChannelField[] }> = {
+  discord: { title: 'Discord', fields: [field('url', m`Webhook-Adresse`, 'https://discord.com/api/webhooks/…', { secret: true })] },
   telegram: {
     title: 'Telegram',
-    fields: [field('token', 'Bot-Token', '123456:ABC…', { secret: true }), field('chat', 'Chat-ID', '-1001234567890')],
+    fields: [field('token', m`Bot-Token`, '123456:ABC…', { secret: true }), field('chat', m`Chat-ID`, '-1001234567890')],
   },
   ntfy: {
     title: 'ntfy',
     fields: [
-      field('server', 'Server', 'https://ntfy.sh', { optional: true }),
-      field('topic', 'Thema', 'relais-alarme'),
-      field('token', 'Zugangstoken', 'tk_…', { secret: true, optional: true }),
+      field('server', m`Server`, 'https://ntfy.sh', { optional: true }),
+      field('topic', m`Thema`, 'relais-alarme'),
+      field('token', m`Zugangstoken`, 'tk_…', { secret: true, optional: true }),
     ],
   },
-  slack: { title: 'Slack', fields: [field('url', 'Webhook-Adresse', 'https://hooks.slack.com/services/…', { secret: true })] },
+  slack: { title: 'Slack', fields: [field('url', m`Webhook-Adresse`, 'https://hooks.slack.com/services/…', { secret: true })] },
   webhook: {
-    title: 'Eigener Webhook',
+    title: m`Eigener Webhook`,
     fields: [
-      field('url', 'Adresse', 'https://example.com/hook'),
-      field('secret', 'Signaturschlüssel', '', { secret: true, optional: true }),
+      field('url', m`Adresse`, 'https://example.com/hook'),
+      field('secret', m`Signaturschlüssel`, '', { secret: true, optional: true }),
     ],
   },
   email: {
     title: 'E-Mail',
     fields: [
-      field('host', 'SMTP-Server', 'smtp.example.com'),
-      field('port', 'Port', '587'),
-      field('user', 'Benutzer', 'relais@example.com', { optional: true }),
-      field('password', 'Passwort', '', { secret: true, optional: true }),
-      field('from', 'Absender', 'relais@example.com'),
-      field('to', 'Empfänger', 'emi@example.com'),
+      field('host', m`SMTP-Server`, 'smtp.example.com'),
+      field('port', m`Port`, '587'),
+      field('user', m`Benutzer`, 'relais@example.com', { optional: true }),
+      field('password', m`Passwort`, '', { secret: true, optional: true }),
+      field('from', m`Absender`, 'relais@example.com'),
+      field('to', m`Empfänger`, 'emi@example.com'),
     ],
   },
 }
@@ -67,7 +79,7 @@ const escapeHtml = (value: string) =>
 const clip = (value: string, length: number) => (value.length > length ? `${value.slice(0, length - 1)}…` : value)
 const escapeMarkdown = (value: string) => value.replace(/([*_~`|>\\])/g, '\\$1')
 
-function plain(notice: Notice): string {
+function plain(notice: Spoken): string {
   return [notice.detail, ...notice.fields.map(([name, value]) => `${name}: ${value}`), notice.link].filter(Boolean).join('\n')
 }
 
@@ -80,10 +92,10 @@ async function post(url: string, body: unknown, options: HttpOptions = {}) {
     headers: { 'content-type': 'application/json', ...options.headers },
   })
   if (response.status >= 300)
-    throw new Error(`HTTP ${response.status}: ${clip(response.text.replace(/\s+/g, ' ').trim(), 160) || 'keine Begründung'}`)
+    throw new Problem(m`HTTP ${response.status}: ${clip(response.text.replace(/\s+/g, ' ').trim(), 160) || m`keine Begründung`}`)
 }
 
-const SENDERS: Record<ChannelType, (config: ChannelConfig, notice: Notice) => Promise<void>> = {
+const SENDERS: Record<ChannelType, (config: ChannelConfig, notice: Spoken) => Promise<void>> = {
   discord: (config, notice) =>
     post(config.url!, {
       username: 'Relais',
@@ -167,8 +179,8 @@ export function isChannelType(value: string): value is ChannelType {
   return Object.hasOwn(CHANNELS, value)
 }
 
-export function deliver(type: ChannelType, config: ChannelConfig, notice: Notice): Promise<void> {
+export async function deliver(type: ChannelType, config: ChannelConfig, notice: Spoken): Promise<void> {
   const missing = CHANNELS[type].fields.find((entry) => !entry.optional && !config[entry.key])
-  if (missing) return Promise.reject(new Error(`${missing.label} fehlt`))
+  if (missing) return Promise.reject(new Problem(m`${missing.label} fehlt`))
   return SENDERS[type](config, notice)
 }

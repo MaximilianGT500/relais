@@ -73,12 +73,12 @@ test('ein aufgeblähtes Archiv wird nicht entpackt', () => {
 })
 
 test('derselbe Bericht wird nur einmal gespeichert', async () => {
-  const relais = openRelais({}, new FakeNetwork({ 'PTR 203.0.113.25': ['mail.example.com'] }))
+  const relais = await openRelais({}, new FakeNetwork({ 'PTR 203.0.113.25': ['mail.example.com'] }))
   const reports = [...readReports('a.xml', strToU8(DMARC)), ...readReports('b.json', strToU8(TLS))]
   for (const report of reports) assert.equal(await storeReport(relais.ctx, report), true)
   for (const report of reports) assert.equal(await storeReport(relais.ctx, report), false)
-  assert.equal(relais.ctx.db.value('SELECT sum(n) FROM dmarc_rows'), 44)
-  assert.equal(relais.ctx.db.value("SELECT host FROM dmarc_rows WHERE ip = '203.0.113.25'"), 'mail.example.com')
+  assert.equal(await relais.ctx.db.value('SELECT sum(n) FROM dmarc_rows'), 44)
+  assert.equal(await relais.ctx.db.value("SELECT host FROM dmarc_rows WHERE ip = '203.0.113.25'"), 'mail.example.com')
   await relais.close()
 })
 
@@ -119,26 +119,26 @@ function returned(messageId: string, rcpt: string) {
 }
 
 test('eine spätere Fehlermail macht aus „zugestellt“ einen Bounce', async () => {
-  const relais = openRelais()
-  relais.ctx.postfix.ingest(readPostfixFixture())
-  const id = relais.ctx.db.value<string>(
+  const relais = await openRelais()
+  await relais.ctx.postfix.ingest(readPostfixFixture())
+  const id = (await relais.ctx.db.value<string>(
     "SELECT m.message_id FROM messages m JOIN deliveries d ON d.message = m.id WHERE d.rcpt = 'ok1@gmail.test'",
-  )!
+  ))!
   const intake = await readIntake(returned(id, 'ok1@gmail.test'))
   assert.equal(intake.returned.length, 1)
-  assert.equal(applyReturned(relais.ctx, intake.returned[0]!), true)
-  assert.equal(applyReturned(relais.ctx, intake.returned[0]!), false)
-  const row = deliveriesOf(relais).find((entry) => entry.rcpt === 'ok1@gmail.test')!
+  assert.equal(await applyReturned(relais.ctx, intake.returned[0]!), true)
+  assert.equal(await applyReturned(relais.ctx, intake.returned[0]!), false)
+  const row = (await deliveriesOf(relais)).find((entry) => entry.rcpt === 'ok1@gmail.test')!
   assert.deepEqual([row.status, row.category], ['bounced', 'mailbox_unknown'])
   await relais.close()
 })
 
 test('Spam-Meldungen der Empfänger werden der Nachricht zugeordnet', async () => {
-  const relais = openRelais()
-  relais.ctx.postfix.ingest(readPostfixFixture())
-  const id = relais.ctx.db.value<string>(
+  const relais = await openRelais()
+  await relais.ctx.postfix.ingest(readPostfixFixture())
+  const id = (await relais.ctx.db.value<string>(
     "SELECT m.message_id FROM messages m JOIN deliveries d ON d.message = m.id WHERE d.rcpt = 'ok1@gmail.test'",
-  )!
+  ))!
   const intake = await readIntake(
     lines(
       'From: feedback@example.net',
@@ -168,7 +168,7 @@ test('Spam-Meldungen der Empfänger werden der Nachricht zugeordnet', async () =
     ),
   )
   assert.equal(intake.returned[0]?.kind, 'complaint')
-  assert.equal(applyReturned(relais.ctx, intake.returned[0]!), true)
-  assert.equal(relais.ctx.db.value('SELECT count(*) FROM deliveries WHERE complaint_at IS NOT NULL'), 1)
+  assert.equal(await applyReturned(relais.ctx, intake.returned[0]!), true)
+  assert.equal(await relais.ctx.db.value('SELECT count(*) FROM deliveries WHERE complaint_at IS NOT NULL'), 1)
   await relais.close()
 })

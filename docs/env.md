@@ -15,7 +15,7 @@ Die `.env` ist eine kleine Textdatei, die neben der `compose.yaml` liegt. Darin 
 
 - **Du hast das Installationsskript benutzt:** Dann gibt es sie schon, fertig ausgefüllt unter `/opt/relais/.env`. Du musst nichts tun.
 - **Du öffnest Relais nur über einen SSH-Tunnel:** Dann läuft es auch ohne diese Datei.
-- **Du willst eine eigene Domain, einen anderen Port oder eine andere Zeitzone:** Dann brauchst du ein paar Zeilen. Such dir unten das passende [Beispiel](#fertige-beispiele) aus.
+- **Du willst eine eigene Domain, einen anderen Port, PostgreSQL oder eine andere Zeitzone:** Dann brauchst du ein paar Zeilen. Such dir unten das passende [Beispiel](#fertige-beispiele) aus.
 
 ## So änderst du sie
 
@@ -35,7 +35,7 @@ docker compose up -d
 
 `docker compose restart` reicht nicht. Der Befehl startet Relais neu, liest die `.env` aber nicht noch einmal ein.
 
-Die Vorlage [`.env.example`](../.env.example) erklärt jede Zeile direkt an Ort und Stelle. Zeilen mit `#` am Anfang sind Erklärungen oder ausgeschaltete Einstellungen.
+Die Vorlage [`.env.example`](../.env.example) erklärt jede Zeile direkt an Ort und Stelle, auf Englisch gibt es sie als [`.env.en.example`](../.env.en.example). Zeilen mit `#` am Anfang sind Erklärungen oder ausgeschaltete Einstellungen.
 
 ## Fertige Beispiele
 
@@ -77,6 +77,30 @@ PUBLIC_URL=https://relais.example.com
 TRUST_PROXY=true
 ```
 
+### Mit Stalwart im selben Docker-Netz
+
+```ini
+PUBLIC_URL=https://relais.example.com
+TRUST_PROXY=true
+STALWART_URL=https://mail.example.com
+STALWART_PASSWORD=dein-api-schluessel
+STALWART_CALLBACK_URL=http://relais:8095
+```
+
+Ein API-Schlüssel braucht keinen Benutzer. Wie du ihn anlegst, steht unter [Verbinden](verbinden.md#stalwart).
+
+### Mit PostgreSQL
+
+Den Umzug einer laufenden Installation erledigt `sudo relais database postgres`. Von Hand sind es drei Zeilen, das Passwort muss an beiden Stellen dasselbe sein:
+
+```ini
+COMPOSE_PROFILES=postgres
+POSTGRES_PASSWORD=ein-langes-passwort
+DATABASE_URL=postgres://relais:ein-langes-passwort@postgres:5432/relais
+```
+
+Startet auch Caddy mit, heißt die erste Zeile `COMPOSE_PROFILES=caddy,postgres`. Kommen im Passwort Zeichen wie `@`, `/` oder `#` vor, musst du sie in der `DATABASE_URL` umschreiben, zum Beispiel `@` als `%40`. Einfacher ist ein Passwort nur aus Buchstaben und Zahlen.
+
 ### Im Heimnetz, ohne HTTPS
 
 ```ini
@@ -95,7 +119,7 @@ Alle sind freiwillig.
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------- |
 | `RELAIS_PORT` | Der Port auf deinem Server. Ändere ihn, wenn 8095 schon belegt ist.                                                                                    | `8095`      |
 | `RELAIS_BIND` | Wer den Port erreicht. `127.0.0.1` heißt nur der Server selbst, `0.0.0.0` heißt alle.                                                                  | `127.0.0.1` |
-| `PUBLIC_URL`  | Die Adresse, die du im Browser eingibst, mit `https://`. Relais braucht sie für Links in Alarmen und für die Rückmeldungen von Amazon SES.             | leer        |
+| `PUBLIC_URL`  | Die Adresse, die du im Browser eingibst, mit `https://`. Relais braucht sie für Links in Alarmen, für Versanddienste mit Webhook und für Stalwart.     | leer        |
 | `TRUST_PROXY` | `true`, wenn ein Webserver vor Relais steht. Nur dann sieht Relais die echte Adresse deiner Besucher und merkt, dass die Verbindung verschlüsselt ist. | `false`     |
 
 Bei `TRUST_PROXY` lohnt sich ein genauer Blick. Steht es hinter einem Webserver auf `false`, hält Relais alle Besucher für ein und denselben. Rät dann jemand fünfmal ein falsches Passwort, musst auch du warten. Steht es ohne Webserver davor auf `true`, kann jeder eine beliebige Adresse vortäuschen und die Sperre umgehen.
@@ -105,50 +129,62 @@ Bei `TRUST_PROXY` lohnt sich ein genauer Blick. Steht es hinter einem Webserver 
 | Variable           | Was sie bewirkt                                                                                                  | Standard                            |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
 | `DOMAIN`           | Die Domain für das mitgelieferte Caddy, ohne `https://`                                                          | leer                                |
-| `COMPOSE_PROFILES` | `caddy` startet Caddy mit                                                                                        | leer                                |
+| `COMPOSE_PROFILES` | Was neben Relais mit startet: `caddy`, `postgres` oder beides mit Komma dazwischen                               | leer                                |
 | `COMPOSE_FILE`     | Welche Dateien Docker liest, mit Doppelpunkt getrennt. Für Mailcow kommt `docker/mailcow.yml` dazu.              | `compose.yaml`                      |
 | `MAILCOW_NETWORK`  | Das Docker-Netz von Mailcow. Es weicht nur ab, wenn du in der `mailcow.conf` den `COMPOSE_PROJECT_NAME` änderst. | `mailcowdockerized_mailcow-network` |
+
+### Datenbank
+
+| Variable            | Was sie bewirkt                                                                                                                                   | Standard |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `DATABASE_URL`      | Die Adresse einer PostgreSQL-Datenbank. Leer speichert Relais mit SQLite in einer Datei. Mehr unter [Betrieb](betrieb.md#sqlite-oder-postgresql). | leer     |
+| `POSTGRES_PASSWORD` | Das Passwort für das PostgreSQL, das mit `COMPOSE_PROFILES=postgres` neben Relais läuft                                                           | leer     |
 
 ### Zugangsdaten für den Start
 
 Du kannst sie auch weglassen und später im Browser eintragen.
 
-| Variable                                     | Was sie bewirkt                                                                                                                                                                          | Standard       |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| `MAILCOW_URL`                                | Die Adresse deiner Mailcow-Oberfläche, zum Beispiel `https://mail.example.com`                                                                                                           | leer           |
-| `MAILCOW_API_KEY`                            | Der [API-Key aus Mailcow](verbinden.md#mailcow). Zum Mitlesen reicht ein schreibgeschützter. Zum Bearbeiten von Postfächern, Aliassen und Versandwegen brauchst du Lese-Schreib-Zugriff. | leer           |
-| `RSPAMD_PASSWORD`                            | Das [Passwort der Rspamd-Oberfläche](verbinden.md#rspamd)                                                                                                                                | leer           |
-| `RSPAMD_URL`                                 | Nur nötig, wenn Rspamd nicht zu Mailcow gehört                                                                                                                                           | über Mailcow   |
-| `SES_REGION`                                 | Die Region deines SES-Kontos                                                                                                                                                             | `eu-central-1` |
-| `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY` | Der [Zugangsschlüssel für Amazon SES](verbinden.md#amazon-ses). Relais übernimmt ihn nur, wenn beide Teile da sind.                                                                      | leer           |
+| Variable                                     | Was sie bewirkt                                                                                                                                                                                    | Standard       |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `MAILCOW_URL`                                | Die Adresse deiner Mailcow-Oberfläche, zum Beispiel `https://mail.example.com`                                                                                                                     | leer           |
+| `MAILCOW_API_KEY`                            | Der [API-Key aus Mailcow](verbinden.md#mailcow). Zum Mitlesen reicht ein schreibgeschützter. Zum Bearbeiten von Postfächern, Aliassen und Versandwegen brauchst du Lese-Schreib-Zugriff.           | leer           |
+| `STALWART_URL`                               | Die Adresse von [Stalwart](verbinden.md#stalwart), wenn du damit statt mit Mailcow arbeitest                                                                                                       | leer           |
+| `STALWART_USER`, `STALWART_PASSWORD`         | Der Zugang zu Stalwart. Mit einem API-Schlüssel bleibt der Benutzer leer.                                                                                                                          | leer           |
+| `STALWART_CALLBACK_URL`                      | Unter welcher Adresse Stalwart Relais erreicht, zum Beispiel `http://relais:8095`                                                                                                                  | `PUBLIC_URL`   |
+| `RSPAMD_PASSWORD`                            | Das [Passwort der Rspamd-Oberfläche](verbinden.md#rspamd)                                                                                                                                          | leer           |
+| `RSPAMD_URL`                                 | Nur nötig, wenn Rspamd nicht zu Mailcow gehört                                                                                                                                                     | über Mailcow   |
+| `SES_REGION`                                 | Die Region deines SES-Kontos                                                                                                                                                                       | `eu-central-1` |
+| `SES_ACCESS_KEY_ID`, `SES_SECRET_ACCESS_KEY` | Der [Zugangsschlüssel für Amazon SES](verbinden.md#amazon-ses). Relais übernimmt ihn nur, wenn beide Teile da sind. Andere [Versanddienste](verbinden.md#versanddienste) verbindest du im Browser. | leer           |
 
 ### Betrieb
 
-| Variable     | Was sie bewirkt                                                                                                                                | Standard                     |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `TZ`         | Deine Zeitzone. Danach richten sich Tageswerte und der Tagesbericht.                                                                           | `Europe/Berlin`              |
-| `LOG_LEVEL`  | Wie viel im Protokoll steht: `debug`, `info`, `warn` oder `error`                                                                              | `info`                       |
-| `RELAIS_TAG` | Welches Image läuft: `latest`, eine Reihe wie `1.2` oder eine genaue Version wie `1.2.0`                                                       | `latest`                     |
-| `APP_SECRET` | Eigener Schlüssel für gespeicherte Passwörter und Token. Änderst du ihn später, musst du alle Zugangsdaten in den Einstellungen neu eintragen. | wird erzeugt und gespeichert |
+| Variable          | Was sie bewirkt                                                                                                                                | Standard                     |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `RELAIS_LANGUAGE` | Die Sprache für Benachrichtigungen, Protokoll und neue Zugänge: `de`, `en`, `fr`, `es`, `it` oder `nl`                                         | `de`                         |
+| `TZ`              | Deine Zeitzone. Danach richten sich Tageswerte und der Tagesbericht.                                                                           | `Europe/Berlin`              |
+| `LOG_LEVEL`       | Wie viel im Protokoll steht: `debug`, `info`, `warn` oder `error`                                                                              | `info`                       |
+| `RELAIS_TAG`      | Welches Image läuft: `latest`, eine Reihe wie `2.0` oder eine genaue Version wie `2.0.0`                                                       | `latest`                     |
+| `APP_SECRET`      | Eigener Schlüssel für gespeicherte Passwörter und Token. Änderst du ihn später, musst du alle Zugangsdaten in den Einstellungen neu eintragen. | wird erzeugt und gespeichert |
 
 ## Was gilt, die `.env` oder die Einstellungen?
 
-| Was                                                    | Woher Relais es nimmt                                                                                                                                                              |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Port, HTTPS, `TRUST_PROXY`, Zeitzone, Protokoll, Image | Immer aus der `.env`                                                                                                                                                               |
-| `PUBLIC_URL` und die Zugangsdaten                      | Beim Start aus der `.env`, solange in den Einstellungen noch nichts steht. Danach zählt nur, was du im Browser einträgst. Eine spätere Änderung in der `.env` bleibt ohne Wirkung. |
-| Alles andere, zum Beispiel Alarme und Aufbewahrung     | Nur aus den Einstellungen im Browser                                                                                                                                               |
+| Was                                                               | Woher Relais es nimmt                                                                                                                                                              |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Port, HTTPS, Datenbank, `TRUST_PROXY`, Zeitzone, Protokoll, Image | Immer aus der `.env`                                                                                                                                                               |
+| `PUBLIC_URL`, `RELAIS_LANGUAGE` und die Zugangsdaten              | Beim Start aus der `.env`, solange in den Einstellungen noch nichts steht. Danach zählt nur, was du im Browser einträgst. Eine spätere Änderung in der `.env` bleibt ohne Wirkung. |
+| Alles andere, zum Beispiel Alarme und Aufbewahrung                | Nur aus den Einstellungen im Browser                                                                                                                                               |
 
 ## Typische Fehler
 
-| Was passiert                                    | Woran es liegt                                                                                                                                               |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Nach dem Speichern ändert sich nichts           | Übernimm die Datei mit `sudo relais env` oder `docker compose up -d`. Ein `restart` reicht nicht.                                                            |
-| Ein Passwort kommt verstümmelt an               | `$`, `#` und Leerzeichen haben eine Bedeutung. Setz den Wert in einfache Anführungszeichen: `RSPAMD_PASSWORD='pa$$wort #1'`                                  |
-| Ein neuer API-Key aus der `.env` kommt nicht an | In den Einstellungen steht schon einer. Ändere ihn dort.                                                                                                     |
-| Docker meldet `invalid hostPort`                | Bei `RELAIS_PORT` steht etwas anderes als eine Zahl, oft ein Leerzeichen neben dem `=`.                                                                      |
-| Die Datei wird nicht gefunden                   | Sie heißt genau `.env`, mit Punkt am Anfang und ohne Endung. Der Editor von Windows hängt gern `.txt` an. Sie liegt im selben Ordner wie die `compose.yaml`. |
-| Du findest die Datei nicht im Ordner            | Namen mit Punkt am Anfang sind versteckt. `ls -a` zeigt sie.                                                                                                 |
+| Was passiert                                                    | Woran es liegt                                                                                                                                               |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Nach dem Speichern ändert sich nichts                           | Übernimm die Datei mit `sudo relais env` oder `docker compose up -d`. Ein `restart` reicht nicht.                                                            |
+| Ein Passwort kommt verstümmelt an                               | `$`, `#` und Leerzeichen haben eine Bedeutung. Setz den Wert in einfache Anführungszeichen: `RSPAMD_PASSWORD='pa$$wort #1'`                                  |
+| Ein neuer API-Key aus der `.env` kommt nicht an                 | In den Einstellungen steht schon einer. Ändere ihn dort.                                                                                                     |
+| Relais meldet `PostgreSQL: Benutzer oder Passwort stimmt nicht` | Das Passwort in `DATABASE_URL` und `POSTGRES_PASSWORD` ist nicht dasselbe. PostgreSQL übernimmt `POSTGRES_PASSWORD` nur beim allerersten Start.              |
+| Docker meldet `invalid hostPort`                                | Bei `RELAIS_PORT` steht etwas anderes als eine Zahl, oft ein Leerzeichen neben dem `=`.                                                                      |
+| Die Datei wird nicht gefunden                                   | Sie heißt genau `.env`, mit Punkt am Anfang und ohne Endung. Der Editor von Windows hängt gern `.txt` an. Sie liegt im selben Ordner wie die `compose.yaml`. |
+| Du findest die Datei nicht im Ordner                            | Namen mit Punkt am Anfang sind versteckt. `ls -a` zeigt sie.                                                                                                 |
 
 ## Passwörter in der `.env`
 

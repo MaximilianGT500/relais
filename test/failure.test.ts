@@ -329,5 +329,6 @@ test('erkennt Anbieter am Zielserver, auch bei eigener Domain', () => {
   assert.equal(detectProvider('example-org.mail.protection.outlook.com', 'example.org'), 'microsoft')
   assert.equal(detectProvider('mx00.kundenserver.de', 'example.org'), 'ionos')
   assert.equal(detectProvider('email-smtp.eu-central-1.amazonaws.com', 'web.de'), 'gmx')
-  assert.equal(detectProvider('mx.example.org', 'example.org'), 'other')
+  assert.equal(detectProvider('mx.example.net', 'example.net'), 'other')
+  assert.equal(detectProvider('smtp-relay.brevo.com', 'example.org'), 'ionos', 'gelernter Anbieter')
 })

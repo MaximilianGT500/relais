@@ -1,11 +1,12 @@
 import type { ReactNode, SVGProps } from 'react'
 import { STATUSES, type Status } from '@shared/status.ts'
 import type { CheckState, Severity } from '@shared/types.ts'
+import { say, t } from '../lib/i18n.ts'
 import { cx } from './cx.ts'
 
 type Tone = 'ok' | 'wait' | 'fail' | 'off'
 
-export const TONE_TEXT: Record<Tone, string> = { ok: 'text-ink', wait: 'text-wait', fail: 'text-fail', off: 'text-faint' }
+export const TONE_TEXT: Record<Tone, string> = { ok: 'text-good', wait: 'text-wait', fail: 'text-fail', off: 'text-faint' }
 
 function Mark({ children, className, ...props }: SVGProps<SVGSVGElement>) {
   return (
@@ -67,7 +68,11 @@ export function StatusMark({ status, label = true, className }: { status: Status
       <span className={TONE_TEXT[tone]}>
         <Mark>{SHAPES[status]}</Mark>
       </span>
-      {label ? <span className={tone === 'off' ? 'text-soft' : undefined}>{title}</span> : <span className="sr-only">{title}</span>}
+      {label ? (
+        <span className={tone === 'off' ? 'text-soft' : undefined}>{say(title)}</span>
+      ) : (
+        <span className="sr-only">{say(title)}</span>
+      )}
     </span>
   )
 }
@@ -81,15 +86,15 @@ export function ComplaintMark() {
 }
 
 const CHECKS: Record<CheckState, { shape: ReactNode; tone: string; title: string }> = {
-  ok: { shape: <path d="m2.25 6.4 2.5 2.5 5-5.6" />, tone: 'text-ink', title: 'In Ordnung' },
+  ok: { shape: <path d="m2.25 6.4 2.5 2.5 5-5.6" />, tone: 'text-good', title: t`In Ordnung` },
   warn: {
     shape: <path d="M6 1.6 11 10.4H1zM6 5v2.2M6 8.9v.01" strokeWidth="1.3" strokeLinejoin="round" />,
     tone: 'text-wait',
-    title: 'Hinweis',
+    title: t`Hinweis`,
   },
-  fail: { shape: <path d="m2.75 2.75 6.5 6.5M9.25 2.75l-6.5 6.5" strokeWidth="1.9" />, tone: 'text-fail', title: 'Fehler' },
-  info: { shape: <circle cx="6" cy="6" r="1.6" fill="currentColor" stroke="none" />, tone: 'text-faint', title: 'Freiwillig' },
-  unknown: { shape: <circle cx="6" cy="6" r="4.25" strokeDasharray="1.4 2.4" />, tone: 'text-faint', title: 'Nicht geprüft' },
+  fail: { shape: <path d="m2.75 2.75 6.5 6.5M9.25 2.75l-6.5 6.5" strokeWidth="1.9" />, tone: 'text-fail', title: t`Fehler` },
+  info: { shape: <circle cx="6" cy="6" r="1.6" fill="currentColor" stroke="none" />, tone: 'text-faint', title: t`Freiwillig` },
+  unknown: { shape: <circle cx="6" cy="6" r="4.25" strokeDasharray="1.4 2.4" />, tone: 'text-faint', title: t`Nicht geprüft` },
 }
 
 export function CheckMark({ state, className }: { state: CheckState; className?: string }) {
@@ -108,10 +113,10 @@ const SEVERITIES: Record<Severity, { shape: ReactNode; tone: string; title: stri
   critical: {
     shape: <rect x="2" y="2" width="8" height="8" rx="1" fill="currentColor" stroke="none" transform="rotate(45 6 6)" />,
     tone: 'text-fail',
-    title: 'Kritisch',
+    title: t`Kritisch`,
   },
-  warning: { shape: <path d="M6 1.8 10.9 10.2H1.1z" fill="currentColor" stroke="none" />, tone: 'text-wait', title: 'Warnung' },
-  info: { shape: <circle cx="6" cy="6" r="3.25" fill="currentColor" stroke="none" />, tone: 'text-soft', title: 'Hinweis' },
+  warning: { shape: <path d="M6 1.8 10.9 10.2H1.1z" fill="currentColor" stroke="none" />, tone: 'text-wait', title: t`Warnung` },
+  info: { shape: <circle cx="6" cy="6" r="3.25" fill="currentColor" stroke="none" />, tone: 'text-soft', title: t`Hinweis` },
 }
 
 export function SeverityMark({ severity, label = false }: { severity: Severity; label?: boolean }) {

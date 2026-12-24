@@ -3,16 +3,19 @@ import { useState, type ReactNode } from 'react'
 import { FAILURES, FAILURE_KINDS, type FailureCategory, type FailureInfo, type FailureKind } from '@shared/failures.ts'
 import { POSTMASTERS, PROVIDERS } from '@shared/providers.ts'
 import { REJECTS, type RejectReason } from '@shared/rejects.ts'
+import { SERVICES } from '@shared/services.ts'
 import { ACTIONS, DIRECTIONS, type ScanAction } from '@shared/status.ts'
 import type { DeliveryItem, ScanDetail } from '@shared/types.ts'
 import { TONES } from '../charts/base.tsx'
 import { decimal, signed, span, stamp } from '../lib/format.ts'
+import { say, t } from '../lib/i18n.ts'
+import { useServer } from '../lib/ways.ts'
 import { Button } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 import { ComplaintMark, StatusMark } from '../ui/marks.tsx'
 import type { Column } from '../ui/table.tsx'
 
-export const providerName = (id: string) => PROVIDERS[id] ?? id
+export const providerName = (id: string) => say(PROVIDERS[id] ?? id)
 export const actionTitle = (action: string) => ACTIONS[action as ScanAction]?.title ?? action
 
 export function failureInfo(category: string | null): FailureInfo {
@@ -21,25 +24,25 @@ export function failureInfo(category: string | null): FailureInfo {
 
 export function reasonTitle(item: Pick<DeliveryItem, 'status' | 'category'>): string | null {
   if (!item.category) return null
-  if (item.status === 'rejected' || item.status === 'postponed') return REJECTS[item.category as RejectReason]?.title ?? null
-  return FAILURES[item.category as FailureCategory]?.title ?? null
+  if (item.status === 'rejected' || item.status === 'postponed') return say(REJECTS[item.category as RejectReason]?.title ?? null)
+  return say(FAILURES[item.category as FailureCategory]?.title ?? null)
 }
 
-const KIND_TONE: Record<FailureKind, string> = { block: TONES.fail, soft: TONES.wait, hard: TONES.mid }
+const KIND_TONE: Record<FailureKind, string> = { block: TONES.fail, soft: TONES.wait, hard: TONES.delayed }
 
 export function KindMark({ kind }: { kind: FailureKind | null }) {
   if (!kind) return <span className="text-faint">–</span>
   return (
     <span className="inline-flex items-center gap-2 whitespace-nowrap">
       <span aria-hidden="true" className="size-2 rounded-[2px]" style={{ background: KIND_TONE[kind] }} />
-      {FAILURE_KINDS[kind].title}
+      {say(FAILURE_KINDS[kind].title)}
     </span>
   )
 }
 
 export const kindTone = (kind: FailureKind) => KIND_TONE[kind]
 
-export function Who({ value, empty = 'Leerer Absender' }: { value: string | null; empty?: string }) {
+export function Who({ value, empty = t`Leerer Absender` }: { value: string | null; empty?: string }) {
   return value ? <span title={value}>{value}</span> : <span className="text-faint">{empty}</span>
 }
 
@@ -60,13 +63,13 @@ export function Stacked({ mark, side, note, children }: { mark?: ReactNode; side
 
 export const statusColumn: Column<DeliveryItem> = {
   key: 'status',
-  title: 'Status',
-  className: 'w-[142px] max-md:hidden',
+  title: t`Status`,
+  className: 'w-[142px] @max-[70rem]:w-[132px] max-md:hidden',
   render: (item) => (
     <span className="flex items-center gap-2">
       <StatusMark status={item.status} />
       {item.complaintAt && (
-        <span title="Vom Empfänger als Spam gemeldet">
+        <span title={t`Vom Empfänger als Spam gemeldet`}>
           <ComplaintMark />
         </span>
       )}
@@ -76,67 +79,73 @@ export const statusColumn: Column<DeliveryItem> = {
 
 export const stackedColumn: Column<DeliveryItem> = {
   key: 'stacked',
-  title: 'Nachricht',
+  title: t`Nachricht`,
   className: 'md:hidden max-md:pr-0',
   render: (item) => (
     <Stacked
       mark={<StatusMark status={item.status} label={false} />}
       side={stamp(item.at)}
-      note={item.subject ?? reasonTitle(item) ?? 'Ohne Betreff'}
+      note={item.subject ?? reasonTitle(item) ?? t`Ohne Betreff`}
     >
-      {item.direction === 'in' ? (item.sender ?? 'Leerer Absender') : item.rcpt}
+      {item.direction === 'in' ? (item.sender ?? t`Leerer Absender`) : item.rcpt}
     </Stacked>
   ),
 }
 
 export const timeColumn: Column<DeliveryItem> = {
   key: 'at',
-  title: 'Zeit',
-  className: 'w-[122px] max-md:hidden',
+  title: t`Zeit`,
+  className: 'w-[122px] @max-[70rem]:w-[108px] max-md:hidden',
   cell: 'num text-soft',
   render: (item) => stamp(item.at),
 }
 export const senderColumn: Column<DeliveryItem> = {
   key: 'sender',
-  title: 'Von',
-  className: 'max-md:hidden w-[21%]',
+  title: t`Von`,
+  className: 'max-md:hidden w-[21%] @max-[70rem]:w-[19%]',
   render: (item) => <Who value={item.sender} />,
 }
 export const rcptColumn: Column<DeliveryItem> = {
   key: 'rcpt',
-  title: 'An',
-  className: 'max-md:hidden w-[21%]',
+  title: t`An`,
+  className: 'max-md:hidden w-[21%] @max-[70rem]:w-[19%]',
   render: (item) => <Who value={item.rcpt} />,
+}
+
+function NoSubject() {
+  return useServer().kind === 'stalwart' ? '–' : t`Ohne Betreff`
 }
 
 export const subjectColumn: Column<DeliveryItem> = {
   key: 'subject',
-  title: 'Betreff',
+  title: t`Betreff`,
   className: 'max-md:hidden max-lg:pr-0',
   render: (item) =>
     item.subject ? (
       <span title={item.subject}>{item.subject}</span>
     ) : (
       <span className="text-faint">
-        {item.status === 'rejected' || item.status === 'postponed' ? (reasonTitle(item) ?? 'Ohne Betreff') : 'Ohne Betreff'}
+        {(item.status === 'rejected' || item.status === 'postponed') && item.category ? reasonTitle(item) : <NoSubject />}
       </span>
     ),
 }
 
 export const providerColumn: Column<DeliveryItem> = {
   key: 'provider',
-  title: 'Weg',
-  className: 'w-[128px] max-xl:hidden',
+  title: t`Weg`,
+  className: 'w-[128px] @max-[70rem]:w-[124px] max-xl:hidden',
   cell: 'text-soft',
   render: (item) =>
-    item.direction === 'out' || item.direction === 'forward'
-      ? `${providerName(item.provider)}${item.viaSes ? ', SES' : ''}`
-      : DIRECTIONS[item.direction],
+    say(
+      item.direction === 'out' || item.direction === 'forward'
+        ? `${providerName(item.provider)}${item.via ? `, ${SERVICES[item.via].title}` : ''}`
+        : DIRECTIONS[item.direction],
+    ),
 }
 
 export const delayColumn: Column<DeliveryItem> = {
   key: 'delay',
-  title: 'Dauer',
+  title: t`Dauer`,
   align: 'right',
   className: 'w-[76px] max-lg:hidden',
   cell: 'text-soft',
@@ -213,7 +222,7 @@ export function SymbolList({ symbols }: { symbols: ScanDetail['symbols'] }) {
               <span
                 className="absolute inset-y-0"
                 style={{
-                  background: symbol.score > 0 ? TONES.bright : TONES.mid,
+                  background: symbol.score > 0 ? TONES.wait : TONES.ok,
                   borderRadius: symbol.score > 0 ? '0 2px 2px 0' : '2px 0 0 2px',
                   width: `${(Math.abs(symbol.score) / top) * 50}%`,
                   ...(symbol.score > 0 ? { left: 'calc(50% + 1px)' } : { right: '50%' }),
@@ -226,7 +235,7 @@ export function SymbolList({ symbols }: { symbols: ScanDetail['symbols'] }) {
       </ul>
       {(hidden > 0 || all) && (
         <Button look="quiet" className="mt-2 -ml-3" onClick={() => setAll(!all)}>
-          {all ? 'Weniger zeigen' : hidden === 1 ? 'Ein weiteres Symbol zeigen' : `${hidden} weitere Symbole zeigen`}
+          {all ? t`Weniger zeigen` : hidden === 1 ? t`Ein weiteres Symbol zeigen` : t`${hidden} weitere Symbole zeigen`}
         </Button>
       )}
     </div>
@@ -253,7 +262,7 @@ export function Postmasters({ provider }: { provider: string }) {
       {links.map((link) => (
         <li key={link.url}>
           <a href={link.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 underline underline-offset-4">
-            {link.title}
+            {say(link.title)}
             {link.url.startsWith('http') && <ExternalLink size={13} />}
           </a>
         </li>

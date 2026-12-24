@@ -1,4 +1,5 @@
 import { toZoneText, type PlannedSet } from '../../../shared/records.ts'
+import { m } from '../../../shared/speech.ts'
 import { DnsApiError, DnsHttp, asciiName, type DnsClient, type ZoneRef } from '../client.ts'
 import { absoluteValue, labelOf, nameOf, zoneSet } from './rrsets.ts'
 
@@ -61,9 +62,9 @@ export class HetznerClient extends DnsHttp implements DnsClient {
       await pause(Math.min(250 * (round + 1), 1500))
       action = (await this.#ask<{ action: Action }>(`/actions/${action.id}`)).action
     }
-    if (action?.status === 'error') throw new DnsApiError(`Hetzner meldet: ${action.error?.message ?? 'Die Änderung ist fehlgeschlagen'}`)
+    if (action?.status === 'error') throw new DnsApiError(m`Hetzner meldet: ${action.error?.message ?? m`Die Änderung ist fehlgeschlagen`}`)
     if (action?.status === 'running')
-      throw new DnsApiError('Hetzner hat die Änderung noch nicht bestätigt. Sieh in einer Minute noch einmal nach.')
+      throw new DnsApiError(m`Hetzner hat die Änderung noch nicht bestätigt. Sieh in einer Minute noch einmal nach.`)
   }
 
   async zones(): Promise<ZoneRef[]> {
@@ -89,7 +90,7 @@ export class HetznerClient extends DnsHttp implements DnsClient {
         type: set.type,
         ttl: set.ttl ?? zone.ttl ?? null,
         values: set.records.map((record) => absoluteValue(set.type, record.value, zone.name)),
-        locked: set.protection?.change ? 'Dieser Eintrag ist bei Hetzner gegen Änderungen geschützt' : null,
+        locked: set.protection?.change ? m`Dieser Eintrag ist bei Hetzner gegen Änderungen geschützt` : null,
       }),
     )
   }

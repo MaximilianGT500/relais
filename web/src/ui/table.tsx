@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
+import { speech, t } from '../lib/i18n.ts'
 import { Checkbox } from './controls.tsx'
 import { cx } from './cx.ts'
 
@@ -34,7 +35,7 @@ interface TableProps<T> {
 function compare(a: number | string | null, b: number | string | null): number {
   if (a === null) return b === null ? 0 : 1
   if (b === null) return -1
-  return typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), 'de')
+  return typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), speech.locale)
 }
 
 export function rowClass(clickable: boolean, active: boolean): string {
@@ -63,14 +64,14 @@ export function Table<T>({ rows, columns, id, onOpen, selection, label, active, 
     setOrder((before) => (before?.key !== key ? { key, down: true } : before.down ? { key, down: false } : null))
 
   return (
-    <div className="relative -mx-4 overflow-x-auto px-4 lg:-mx-3 lg:px-3">
+    <div className="@container relative -mx-4 overflow-x-auto px-4 lg:-mx-3 lg:px-3">
       <table aria-label={label} className={cx('w-full text-sm', fixed && 'table-fixed')}>
         <thead>
           <tr>
             {selection && (
               <th scope="col" className="w-7 border-b border-line pb-2 text-left">
                 <Checkbox
-                  label="Alle auswählen"
+                  label={t`Alle auswählen`}
                   checked={all}
                   partial={some && !all}
                   onChange={(next) => selection.onChange(new Set(next ? rows.map(id) : []))}
@@ -83,7 +84,7 @@ export function Table<T>({ rows, columns, id, onOpen, selection, label, active, 
                 scope="col"
                 aria-sort={order?.key === column.key ? (order.down ? 'descending' : 'ascending') : undefined}
                 className={cx(
-                  'border-b border-line pr-5 pb-2 font-normal whitespace-nowrap text-faint last:pr-0',
+                  'border-b border-line pr-4 pb-2 font-normal whitespace-nowrap text-faint not-last:@max-[26rem]:pr-2.5 not-last:@min-[72rem]:pr-5 last:pr-0',
                   alignment(column.align),
                   column.className,
                 )}
@@ -131,7 +132,7 @@ export function Table<T>({ rows, columns, id, onOpen, selection, label, active, 
                 {selection && (
                   <td className={cx('border-b border-line align-middle', pad)}>
                     <Checkbox
-                      label="Auswählen"
+                      label={t`Auswählen`}
                       checked={selection.ids.has(key)}
                       onChange={(next) => {
                         const ids = new Set(selection.ids)
@@ -146,7 +147,7 @@ export function Table<T>({ rows, columns, id, onOpen, selection, label, active, 
                   <td
                     key={column.key}
                     className={cx(
-                      'border-b border-line pr-5 align-middle last:pr-0',
+                      'border-b border-line pr-4 align-middle not-last:@max-[26rem]:pr-2.5 not-last:@min-[72rem]:pr-5 last:pr-0',
                       pad,
                       alignment(column.align),
                       column.align === 'right' && 'num',

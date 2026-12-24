@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
@@ -11,11 +12,16 @@ const shim = (name: string) => resolve(import.meta.dirname, 'src/shims', name)
 const SHIMS: Record<string, string> = {
   [resolve(project, 'server/lib/http.ts')]: shim('http.ts'),
   [resolve(project, 'server/lib/log.ts')]: shim('log.ts'),
+  [resolve(project, 'server/lib/speech.ts')]: shim('speech.ts'),
   [resolve(project, 'server/dns/providers/index.ts')]: shim('providers.ts'),
-  [resolve(project, 'server/sources/jobs-ses.ts')]: shim('ses.ts'),
+  [resolve(project, 'server/services/index.ts')]: shim('services.ts'),
+  [resolve(project, 'server/services/aws.ts')]: shim('aws.ts'),
+  [resolve(project, 'web/src/lib/catalogs.ts')]: shim('catalogs.ts'),
   [resolve(project, 'server/alerts/engine.ts')]: shim('engine.ts'),
 }
 const NODE: Record<string, string> = { 'node:crypto': shim('crypto.ts'), 'node:net': shim('net.ts'), 'node:url': shim('url.ts') }
+
+const languages = resolve(project, 'shared/languages')
 
 function recordedStart(): number {
   if (!existsSync(snapshot)) throw new Error('Es fehlen die Daten für die Demo. Führe zuerst „npm run demo:record“ aus.')
@@ -39,15 +45,39 @@ export default defineConfig({
     react(),
     tailwindcss(),
     {
+      name: 'languages',
+      generateBundle() {
+        for (const name of readdirSync(languages))
+          this.emitFile({
+            type: 'asset',
+            fileName: `languages/${name}`,
+            source: JSON.stringify(JSON.parse(readFileSync(resolve(languages, name), 'utf8'))),
+          })
+      },
+      configureServer(server) {
+        server.middlewares.use('/languages', (request, response, next) => {
+          const name = request.url?.split('?')[0]?.slice(1) ?? ''
+          if (!readdirSync(languages).includes(name)) return next()
+          response.setHeader('content-type', 'application/json').end(readFileSync(resolve(languages, name)))
+        })
+      },
+    },
+    {
       name: 'classic-script',
       enforce: 'post',
       transformIndexHtml: {
         order: 'post',
-        handler: (html: string) =>
-          html
+        handler: (html: string, { bundle }) => {
+          const app = bundle?.['app.js']
+          const version = createHash('sha256')
+            .update(app?.type === 'chunk' ? app.code : '')
+            .digest('hex')
+            .slice(0, 8)
+          return html
             .replace(/\s*<script type="module"[^>]*><\/script>/, '')
             .replace(/<link rel="stylesheet" crossorigin/, '<link rel="stylesheet"')
-            .replace('</body>', '  <script src="app.js"></script>\n  </body>'),
+            .replace('</body>', `  <script src="app.js?v=${version}"></script>\n  </body>`)
+        },
       },
     },
   ],

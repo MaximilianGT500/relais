@@ -1,8 +1,10 @@
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { FlowLink } from '@shared/types.ts'
 import { count, percent } from '../lib/format.ts'
+import { rich, t } from '../lib/i18n.ts'
 import type { Search } from '../lib/search.ts'
+import { useWays, wayOf } from '../lib/ways.ts'
 import { cx } from '../ui/cx.ts'
 import { Bubble, TONES, useWidth } from './base.tsx'
 
@@ -12,72 +14,52 @@ interface NodeInfo {
   to: string
   search: Search
   tone: string
-  ribbon: number
 }
 
-const ORIGINS: NodeInfo[] = [
-  {
-    id: 'mailcow',
-    label: 'Versand über Mailcow',
-    to: '/nachrichten',
-    search: { direction: 'out,forward', via: 'mailcow' },
-    tone: TONES.bright,
-    ribbon: 0,
-  },
-  {
-    id: 'ses',
-    label: 'Versand über Amazon SES',
-    to: '/nachrichten',
-    search: { direction: 'out,forward', via: 'ses' },
-    tone: TONES.bright,
-    ribbon: 0,
-  },
-  { id: 'internal', label: 'Intern', to: '/nachrichten', search: { direction: 'internal' }, tone: TONES.mid, ribbon: 0 },
-  { id: 'inbound', label: 'Empfang von außen', to: '/nachrichten', search: { direction: 'in' }, tone: TONES.bright, ribbon: 0 },
+const LOCAL: NodeInfo[] = [
+  { id: 'internal', label: t`Intern`, to: '/nachrichten', search: { direction: 'internal' }, tone: TONES.mid },
+  { id: 'inbound', label: t`Empfang von außen`, to: '/nachrichten', search: { direction: 'in' }, tone: TONES.taken },
 ]
+
+const RESULTS = new Set(['delivered', 'waiting', 'bounced'])
 
 const TARGETS: NodeInfo[] = [
   {
     id: 'delivered',
-    label: 'Zugestellt',
+    label: t`Zugestellt`,
     to: '/nachrichten',
     search: { direction: 'out,forward', status: 'delivered,relayed' },
-    tone: TONES.bright,
-    ribbon: 0.2,
+    tone: TONES.ok,
   },
   {
     id: 'waiting',
-    label: 'Unterwegs',
+    label: t`Unterwegs`,
     to: '/nachrichten',
     search: { direction: 'out,forward', status: 'deferred,queued,held' },
     tone: TONES.wait,
-    ribbon: 0.75,
   },
-  { id: 'bounced', label: 'Bounces', to: '/bounces', search: {}, tone: TONES.fail, ribbon: 0.8 },
+  { id: 'bounced', label: t`Bounces`, to: '/bounces', search: {}, tone: TONES.fail },
   {
     id: 'inbox',
-    label: 'Posteingang',
+    label: t`Posteingang`,
     to: '/nachrichten',
     search: { direction: 'in,internal', status: 'delivered' },
-    tone: TONES.bright,
-    ribbon: 0.2,
+    tone: TONES.taken,
   },
-  { id: 'junk', label: 'Junk-Ordner', to: '/rspamd', search: { view: 'history', action: 'add header' }, tone: TONES.mid, ribbon: 0.3 },
+  { id: 'junk', label: t`Junk-Ordner`, to: '/rspamd', search: { view: 'history', action: 'add header' }, tone: TONES.junk },
   {
     id: 'postponed',
-    label: 'Zurückgestellt',
+    label: t`Zurückgestellt`,
     to: '/nachrichten',
     search: { direction: 'in', status: 'postponed' },
-    tone: TONES.mid,
-    ribbon: 0.3,
+    tone: TONES.delayed,
   },
   {
     id: 'rejected',
-    label: 'Abgewiesen',
+    label: t`Abgewiesen`,
     to: '/nachrichten',
     search: { direction: 'in', status: 'rejected' },
-    tone: TONES.low,
-    ribbon: 0.4,
+    tone: TONES.refused,
   },
 ]
 
@@ -120,16 +102,32 @@ function fit(nodes: { value: number }[], total: number): number {
 }
 
 export function FlowChart({ links, range }: { links: FlowLink[]; range: string | undefined }) {
+  const ways = useWays()
+  const paint = useId()
   const [ref, width] = useWidth<HTMLDivElement>()
   const [active, setActive] = useState<string | null>(null)
   const [tip, setTip] = useState<{ x: number; y: number; link: FlowLink } | null>(null)
   const sum = (side: 'from' | 'to', id: string) => links.filter((link) => link[side] === id).reduce((total, link) => total + link.value, 0)
-  const origins = ORIGINS.map((node) => ({ ...node, value: sum('from', node.id) })).filter((node) => node.value > 0)
+  const senders = [...new Set(['server', ...ways.map((way) => way.id), ...links.map((link) => link.from)])]
+    .filter((id) => id !== 'internal' && id !== 'inbound')
+    .map((id): NodeInfo => {
+      const way = wayOf(ways, id)
+      const direct = id === 'server'
+      return {
+        id,
+        label: direct ? t`${way.title}, direkt` : way.title,
+        to: '/nachrichten',
+        search: { direction: 'out,forward', via: direct ? 'direct' : id },
+        tone: way.tone,
+      }
+    })
+  const sources = [...senders, ...LOCAL]
+  const origins = sources.map((node) => ({ ...node, value: sum('from', node.id) })).filter((node) => node.value > 0)
   const targets = TARGETS.map((node) => ({ ...node, value: sum('to', node.id) })).filter((node) => node.value > 0)
-  const outgoing = sum('from', 'mailcow') + sum('from', 'ses')
+  const outgoing = senders.reduce((total, node) => total + sum('from', node.id), 0)
   const incoming = sum('from', 'inbound')
   const shareOf = (node: { id: string; value: number }) =>
-    ['delivered', 'waiting', 'bounced'].includes(node.id)
+    RESULTS.has(node.id)
       ? outgoing
         ? node.value / outgoing
         : null
@@ -140,7 +138,7 @@ export function FlowChart({ links, range }: { links: FlowLink[]; range: string |
         : null
   const linkSearch = (search: Search): Search => (range ? { ...search, range } : search)
   const compactLayout = width > 0 && width < 620
-  const height = Math.max(330, targets.length * (SLOT + GAP) + 24)
+  const height = Math.max(330, Math.max(targets.length, origins.length) * (SLOT + GAP) + 24)
   const unit = Math.min(fit(origins, height), fit(targets, height))
   const left = place(origins, unit, height)
   const right = place(targets, unit, height)
@@ -148,9 +146,9 @@ export function FlowChart({ links, range }: { links: FlowLink[]; range: string |
   const labelRight = 168
   const start = labelLeft
   const end = width - labelRight
-  const names = new Map([...ORIGINS, ...TARGETS].map((node) => [node.id, node.label]))
+  const names = new Map([...sources, ...TARGETS].map((node) => [node.id, node.label]))
 
-  if (links.length === 0) return <p className="py-10 text-soft">In diesem Zeitraum kam keine Nachricht vorbei.</p>
+  if (links.length === 0) return <p className="py-10 text-soft">{t`In diesem Zeitraum kam keine Nachricht vorbei.`}</p>
 
   const offsets = { from: new Map(left.map((node) => [node.id, node.y])), to: new Map(right.map((node) => [node.id, node.y])) }
   const ribbons = origins.flatMap((origin) =>
@@ -166,7 +164,7 @@ export function FlowChart({ links, range }: { links: FlowLink[]; range: string |
       const x0 = start + 5
       const x1 = end - 5
       const d = `M${x0} ${y0}C${x0 + bend} ${y0} ${x1 - bend} ${y1} ${x1} ${y1}V${y1 + size}C${x1 - bend} ${y1 + size} ${x0 + bend} ${y0 + size} ${x0} ${y0 + size}Z`
-      return [{ link, d, target }]
+      return [{ link, d, origin, target }]
     }),
   )
 
@@ -209,11 +207,11 @@ export function FlowChart({ links, range }: { links: FlowLink[]; range: string |
       {compactLayout && (
         <div className="grid gap-6">
           {[
-            { title: 'Versand', total: outgoing, nodes: right.filter((node) => ['delivered', 'waiting', 'bounced'].includes(node.id)) },
+            { title: t`Versand`, total: outgoing, nodes: right.filter((node) => RESULTS.has(node.id)) },
             {
-              title: 'Empfang',
+              title: t`Empfang`,
               total: incoming + sum('from', 'internal'),
-              nodes: right.filter((node) => !['delivered', 'waiting', 'bounced'].includes(node.id)),
+              nodes: right.filter((node) => !RESULTS.has(node.id)),
             },
           ].map((group) => (
             <div key={group.title}>
@@ -243,14 +241,28 @@ export function FlowChart({ links, range }: { links: FlowLink[]; range: string |
       {!compactLayout && width > 0 && (
         <>
           <svg width={width} height={height} className="absolute inset-0" aria-hidden="true">
-            {ribbons.map(({ link, d, target }) => {
+            <defs>
+              {ribbons.map(({ link, origin, target }) => (
+                <linearGradient
+                  key={`${link.from}-${link.to}`}
+                  id={`${paint}${link.from}-${link.to}`}
+                  gradientUnits="userSpaceOnUse"
+                  x1={start}
+                  x2={end}
+                >
+                  <stop offset="0.05" stopColor={origin.tone} />
+                  <stop offset="0.85" stopColor={target.tone} />
+                </linearGradient>
+              ))}
+            </defs>
+            {ribbons.map(({ link, d }) => {
               const lit = active === null || active === link.from || active === link.to
               return (
                 <path
                   key={`${link.from}-${link.to}`}
                   d={d}
-                  fill={target.tone}
-                  fillOpacity={lit ? target.ribbon * (active ? 1.6 : 1) : 0.05}
+                  fill={`url(#${paint}${link.from}-${link.to})`}
+                  fillOpacity={lit ? (active ? 0.72 : 0.46) : 0.08}
                   className="transition-[fill-opacity] duration-150"
                   onPointerMove={(event) => {
                     const box = ref.current!.getBoundingClientRect()
@@ -284,11 +296,10 @@ export function FlowChart({ links, range }: { links: FlowLink[]; range: string |
           {tip && (
             <div className="absolute" style={{ top: Math.max(0, tip.y - 28), left: 0 }}>
               <Bubble x={tip.x} width={width}>
-                <div className="whitespace-nowrap">
-                  <span className="num font-medium">{count(tip.link.value)}</span>{' '}
-                  <span className="text-soft">
-                    von {names.get(tip.link.from)} zu {names.get(tip.link.to)}
-                  </span>
+                <div className="whitespace-nowrap text-soft">
+                  {rich(t`<0>${count(tip.link.value)}</0> von ${names.get(tip.link.from)} zu ${names.get(tip.link.to)}`, [
+                    <span className="num font-medium text-ink" />,
+                  ])}
                 </div>
               </Bubble>
             </div>

@@ -4,6 +4,7 @@ import type { QuarantineEntry, QuarantineOverview } from '@shared/views.ts'
 import { useAdmin } from '../app/session.tsx'
 import { send, useApi, useSend } from '../lib/api.ts'
 import { count, decimal, plural, stamp } from '../lib/format.ts'
+import { t } from '../lib/i18n.ts'
 import { useFilters } from '../lib/search.ts'
 import { Button, SearchField } from '../ui/controls.tsx'
 import { Empty, Loaded, Page } from '../ui/layout.tsx'
@@ -15,29 +16,31 @@ import { ActionMark } from './rspamd.tsx'
 type Action = 'release' | 'learnham' | 'learnspam' | 'delete'
 
 const DONE: Record<Action, string> = {
-  release: 'Zugestellt',
-  learnham: 'Zugestellt und als erwünscht gelernt',
-  learnspam: 'Als Spam gelernt',
-  delete: 'Gelöscht',
+  release: t`Zugestellt`,
+  learnham: t`Zugestellt und als erwünscht gelernt`,
+  learnspam: t`Als Spam gelernt`,
+  delete: t`Gelöscht`,
 }
 
 const columns: Column<QuarantineEntry>[] = [
   {
     key: 'stacked',
-    title: 'Nachricht',
+    title: t`Nachricht`,
     className: 'md:hidden max-md:pr-0',
     render: (item) => (
       <Stacked
         side={stamp(item.at)}
-        note={`${decimal(item.score)} Punkte, ${item.virus ? 'Schadsoftware: ' : ''}${item.subject || 'Ohne Betreff'}`}
+        note={[t`${decimal(item.score)} Punkte`, item.virus && t`Schadsoftware`, item.subject || t`Ohne Betreff`]
+          .filter(Boolean)
+          .join(', ')}
       >
-        {item.sender || 'Leerer Absender'}
+        {item.sender || t`Leerer Absender`}
       </Stacked>
     ),
   },
   {
     key: 'at',
-    title: 'Zeit',
+    title: t`Zeit`,
     className: 'w-[122px] max-md:hidden',
     cell: 'num text-soft',
     render: (item) => stamp(item.at),
@@ -45,7 +48,7 @@ const columns: Column<QuarantineEntry>[] = [
   },
   {
     key: 'score',
-    title: 'Bewertung',
+    title: t`Bewertung`,
     align: 'right',
     className: 'w-[92px] max-md:hidden',
     render: (item) => decimal(item.score),
@@ -53,27 +56,27 @@ const columns: Column<QuarantineEntry>[] = [
   },
   {
     key: 'sender',
-    title: 'Von',
+    title: t`Von`,
     className: 'w-[22%] max-md:hidden',
-    render: (item) => item.sender || <span className="text-faint">Leerer Absender</span>,
+    render: (item) => item.sender || <span className="text-faint">{t`Leerer Absender`}</span>,
     sort: (item) => item.sender,
   },
-  { key: 'rcpt', title: 'An', className: 'w-[21%] max-md:hidden', render: (item) => item.rcpt, sort: (item) => item.rcpt },
+  { key: 'rcpt', title: t`An`, className: 'w-[21%] max-md:hidden', render: (item) => item.rcpt, sort: (item) => item.rcpt },
   {
     key: 'subject',
-    title: 'Betreff',
+    title: t`Betreff`,
     className: 'max-md:hidden max-xl:pr-0',
     render: (item) =>
       item.virus ? (
-        <span className="text-fail">Schadsoftware: {item.subject}</span>
+        <span className="text-fail">{t`Schadsoftware: ${item.subject}`}</span>
       ) : (
-        item.subject || <span className="text-faint">Ohne Betreff</span>
+        item.subject || <span className="text-faint">{t`Ohne Betreff`}</span>
       ),
     sort: (item) => item.subject,
   },
   {
     key: 'action',
-    title: 'Entscheidung',
+    title: t`Entscheidung`,
     className: 'w-[166px] max-xl:hidden',
     cell: 'text-soft',
     render: (item) => <ActionMark action={item.action as ScanAction} />,
@@ -98,18 +101,20 @@ function Content({ data }: { data: QuarantineOverview }) {
     act.mutateAsync({ action, ids: picked }).then(
       () => {
         setIds(new Set())
-        notify(DONE[action], plural(picked.length, 'Nachricht', 'Nachrichten'))
+        notify(DONE[action], plural(picked.length, t`Nachricht`, t`Nachrichten`))
       },
       (error: Error) => complain(error),
     )
 
   if (data.at === null)
-    return <Empty title="Die Quarantäne ist noch nicht bekannt">Verbinde Mailcow in den Einstellungen, dann erscheint sie hier.</Empty>
+    return (
+      <Empty title={t`Die Quarantäne ist noch nicht bekannt`}>{t`Verbinde Mailcow in den Einstellungen, dann erscheint sie hier.`}</Empty>
+    )
   if (data.data.length === 0)
     return (
-      <Empty title="Die Quarantäne ist leer">
-        Hier landen abgewiesene und als Spam markierte Nachrichten, wenn sie in Mailcow eingeschaltet ist.
-      </Empty>
+      <Empty
+        title={t`Die Quarantäne ist leer`}
+      >{t`Hier landen abgewiesene und als Spam markierte Nachrichten, wenn sie in Mailcow eingeschaltet ist.`}</Empty>
     )
 
   return (
@@ -118,58 +123,48 @@ function Content({ data }: { data: QuarantineOverview }) {
         <SearchField
           value={q ?? ''}
           onChange={(value) => setFilters({ q: value }, { replace: true })}
-          placeholder="Adresse oder Betreff"
+          placeholder={t`Adresse oder Betreff`}
           className="w-full sm:w-[300px]"
         />
         {picked.length > 0 && admin ? (
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <span className="num pr-2 text-sm text-soft">{picked.length} gewählt</span>
-            <Button busy={act.isPending} onClick={() => void run('release')}>
-              Zustellen
-            </Button>
-            <Button disabled={act.isPending} onClick={() => void run('learnham')}>
-              Kein Spam
-            </Button>
-            <Button disabled={act.isPending} onClick={() => void run('learnspam')}>
-              Als Spam lernen
-            </Button>
+            <span className="num pr-2 text-sm text-soft">{t`${picked.length} gewählt`}</span>
+            <Button busy={act.isPending} onClick={() => void run('release')}>{t`Zustellen`}</Button>
+            <Button disabled={act.isPending} onClick={() => void run('learnham')}>{t`Kein Spam`}</Button>
+            <Button disabled={act.isPending} onClick={() => void run('learnspam')}>{t`Als Spam lernen`}</Button>
             <Confirm
-              trigger={
-                <Button look="danger" disabled={act.isPending}>
-                  Löschen
-                </Button>
-              }
-              title={`${plural(picked.length, 'Nachricht', 'Nachrichten')} löschen?`}
-              text="Sie verschwinden endgültig aus der Quarantäne. Das lässt sich nicht rückgängig machen."
-              action="Löschen"
+              trigger={<Button look="danger" disabled={act.isPending}>{t`Löschen`}</Button>}
+              title={t`${plural(picked.length, t`Nachricht`, t`Nachrichten`)} löschen?`}
+              text={t`Sie verschwinden endgültig aus der Quarantäne. Das lässt sich nicht rückgängig machen.`}
+              action={t`Löschen`}
               onConfirm={() => run('delete')}
             />
           </div>
         ) : (
-          <span className="num ml-auto text-sm text-faint">{plural(shown.length, 'Nachricht', 'Nachrichten')}</span>
+          <span className="num ml-auto text-sm text-faint">{plural(shown.length, t`Nachricht`, t`Nachrichten`)}</span>
         )}
       </div>
       {shown.length === 0 ? (
-        <Empty title="Keine Nachricht passt zu dieser Suche" />
+        <Empty title={t`Keine Nachricht passt zu dieser Suche`} />
       ) : (
         <>
           <Table
             fixed
             dense
-            label="Quarantäne"
+            label={t`Quarantäne`}
             rows={shown.slice(0, limit)}
             columns={columns}
             id={(item) => String(item.id)}
             onOpen={(item) =>
               item.message
                 ? setFilters({ m: String(item.message) })
-                : notify('Keine Einzelheiten', 'Diese Nachricht kam an, bevor Relais mitgelesen hat.')
+                : notify(t`Keine Einzelheiten`, t`Diese Nachricht kam an, bevor Relais mitgelesen hat.`)
             }
             {...(admin ? { selection: { ids, onChange: setIds } } : {})}
           />
           {shown.length > limit && (
             <Button className="mt-6" onClick={() => setLimit(limit + 200)}>
-              {count(Math.min(200, shown.length - limit))} weitere zeigen
+              {t`${count(Math.min(200, shown.length - limit))} weitere zeigen`}
             </Button>
           )}
         </>
@@ -181,7 +176,7 @@ function Content({ data }: { data: QuarantineOverview }) {
 export function Quarantine() {
   const quarantine = useApi<QuarantineOverview>('quarantine')
   return (
-    <Page title="Quarantäne">
+    <Page title={t`Quarantäne`}>
       <Loaded query={quarantine}>{(data) => <Content data={data} />}</Loaded>
     </Page>
   )

@@ -1,15 +1,17 @@
+import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { z } from 'zod'
 import type { PublicSettings, SettingsGroup } from '../shared/settings.ts'
+import { m, LANGUAGE_IDS } from '../shared/speech.ts'
 import type { Config } from './config.ts'
 import type { Db } from './db/index.ts'
-import { randomToken, type Vault } from './lib/crypto.ts'
+import type { Vault } from './lib/crypto.ts'
 
 const url = z
   .string()
   .trim()
   .transform((value) => value.replace(/\/+$/, ''))
-  .refine((value) => value === '' || /^https?:\/\/[^\s/]+/i.test(value), 'Muss mit http:// oder https:// beginnen')
+  .refine((value) => value === '' || /^https?:\/\/[^\s/]+/i.test(value), m`Muss mit http:// oder https:// beginnen`)
 
 const list = z.array(z.string().trim().min(1)).max(200)
 const port = z.number().int().min(1).max(65535)
@@ -17,25 +19,26 @@ const text = z.string().trim().max(500)
 const secret = z.string().max(2000)
 
 const SHAPES = {
-  general: z.object({ publicUrl: url.default('') }),
+  general: z.object({
+    publicUrl: url.default(''),
+    server: z.enum(['mailcow', 'stalwart']).default('mailcow'),
+    language: z.enum(LANGUAGE_IDS).default('de'),
+  }),
   mailcow: z.object({
     url: url.default(''),
     apiKey: secret.default(''),
     insecure: z.boolean().default(false),
     logInterval: z.number().int().min(5).max(120).default(10),
   }),
-  rspamd: z.object({ url: url.default(''), password: secret.default(''), insecure: z.boolean().default(false) }),
-  ses: z.object({
-    enabled: z.boolean().default(false),
-    region: text.default('eu-central-1'),
-    accessKeyId: text.default(''),
-    secretAccessKey: secret.default(''),
-    endpoint: url.default(''),
-    events: z.enum(['none', 'webhook', 'queue']).default('none'),
-    topics: list.default([]),
-    queueUrl: url.default(''),
-    hookPath: z.string().default(''),
+  stalwart: z.object({
+    url: url.default(''),
+    user: text.default(''),
+    password: secret.default(''),
+    insecure: z.boolean().default(false),
+    callback: url.default(''),
+    key: secret.default(''),
   }),
+  rspamd: z.object({ url: url.default(''), password: secret.default(''), insecure: z.boolean().default(false) }),
   checks: z.object({
     hostname: text.default(''),
     addresses: list.default([]),
@@ -89,8 +92,8 @@ export type Settings = { [K in SettingsGroup]: z.output<(typeof SHAPES)[K]> }
 
 const SECRETS: { [K in SettingsGroup]?: string[] } = {
   mailcow: ['apiKey'],
+  stalwart: ['password', 'key'],
   rspamd: ['password'],
-  ses: ['secretAccessKey'],
   checks: ['spamhausKey'],
   reports: ['password'],
   roundtrip: ['smtpPassword', 'imapPassword'],
@@ -102,15 +105,22 @@ export class SettingsStore {
   readonly #emitter = new EventEmitter()
   #values: Settings
 
-  constructor(db: Db, vault: Vault, config: Config) {
+  private constructor(db: Db, vault: Vault, rows: Map<string, string>) {
     this.#db = db
     this.#vault = vault
-    this.#values = this.#load()
-    this.#seed(config)
+    this.#values = this.#read(rows)
   }
 
-  #load(): Settings {
-    const rows = new Map(this.#db.all<{ key: string; value: string }>('SELECT key, value FROM settings').map((row) => [row.key, row.value]))
+  static async open(db: Db, vault: Vault, config: Config): Promise<SettingsStore> {
+    const rows = await db.all<{ key: string; value: string }>('SELECT key, value FROM settings')
+    const store = new SettingsStore(db, vault, new Map(rows.map((row) => [row.key, row.value])))
+    if (config.RELAIS_LANGUAGE && !/"language"/.test(rows.find((row) => row.key === 'general')?.value ?? ''))
+      await store.update('general', { language: config.RELAIS_LANGUAGE })
+    await store.#seed(config)
+    return store
+  }
+
+  #read(rows: Map<string, string>): Settings {
     const entries = Object.entries(SHAPES).map(([group, shape]) => {
       const raw = JSON.parse(rows.get(group) ?? '{}') as Record<string, unknown>
       for (const field of SECRETS[group as SettingsGroup] ?? []) {
@@ -122,30 +132,33 @@ export class SettingsStore {
     return Object.fromEntries(entries) as Settings
   }
 
-  #seed(config: Config) {
-    const { mailcow, rspamd, ses, general } = this.#values
-    if (config.PUBLIC_URL && !general.publicUrl) this.update('general', { publicUrl: config.PUBLIC_URL })
-    if (config.MAILCOW_URL && !mailcow.url) this.update('mailcow', { url: config.MAILCOW_URL, apiKey: config.MAILCOW_API_KEY ?? '' })
+  async #seed(config: Config) {
+    const { mailcow, stalwart, rspamd, general } = this.#values
+    if (config.PUBLIC_URL && !general.publicUrl) await this.update('general', { publicUrl: config.PUBLIC_URL })
+    if (config.MAILCOW_URL && !mailcow.url) await this.update('mailcow', { url: config.MAILCOW_URL, apiKey: config.MAILCOW_API_KEY ?? '' })
     else if (config.MAILCOW_API_KEY && !mailcow.apiKey && config.MAILCOW_URL === mailcow.url)
-      this.update('mailcow', { apiKey: config.MAILCOW_API_KEY })
-    if (config.RSPAMD_PASSWORD && !rspamd.password)
-      this.update('rspamd', { url: config.RSPAMD_URL ?? '', password: config.RSPAMD_PASSWORD })
-    if (config.SES_ACCESS_KEY_ID && config.SES_SECRET_ACCESS_KEY && !ses.accessKeyId) {
-      this.update('ses', {
-        enabled: true,
-        region: config.SES_REGION ?? ses.region,
-        accessKeyId: config.SES_ACCESS_KEY_ID,
-        secretAccessKey: config.SES_SECRET_ACCESS_KEY,
+      await this.update('mailcow', { apiKey: config.MAILCOW_API_KEY })
+    if (config.STALWART_URL && !stalwart.url)
+      await this.update('stalwart', {
+        url: config.STALWART_URL,
+        user: config.STALWART_USER ?? '',
+        password: config.STALWART_PASSWORD ?? '',
+        callback: config.STALWART_CALLBACK_URL ?? '',
       })
-    }
-    if (!this.#values.ses.hookPath) this.update('ses', { hookPath: `/hooks/ses/${randomToken(24)}` })
+    else if (config.STALWART_PASSWORD && !stalwart.password && config.STALWART_URL === stalwart.url)
+      await this.update('stalwart', { password: config.STALWART_PASSWORD })
+    if (!stalwart.key) await this.update('stalwart', { key: randomBytes(32).toString('base64url') })
+    if (general.server === 'mailcow' && !this.#values.mailcow.url && this.#values.stalwart.url)
+      await this.update('general', { server: 'stalwart' })
+    if (config.RSPAMD_PASSWORD && !rspamd.password)
+      await this.update('rspamd', { url: config.RSPAMD_URL ?? '', password: config.RSPAMD_PASSWORD })
   }
 
   get<K extends SettingsGroup>(group: K): Settings[K] {
     return this.#values[group]
   }
 
-  update<K extends SettingsGroup>(group: K, patch: Partial<Settings[K]>) {
+  async update<K extends SettingsGroup>(group: K, patch: Partial<Settings[K]>) {
     const shape = SHAPES[group]
     const next = shape.parse({ ...this.#values[group], ...patch }) as Settings[K]
     const stored: Record<string, unknown> = { ...next }
@@ -153,8 +166,8 @@ export class SettingsStore {
       const value = stored[field]
       stored[field] = typeof value === 'string' && value ? this.#vault.seal(value) : ''
     }
-    this.#db.run(
-      'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+    await this.#db.run(
+      'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
       [group, JSON.stringify(stored), Date.now()],
     )
     this.#values = { ...this.#values, [group]: next }

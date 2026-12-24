@@ -19,9 +19,9 @@ RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --no-audit --no-fund 
 FROM node:${NODE_VERSION}-slim
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="Relais" \
-  org.opencontainers.image.description="E-Mail-Monitoring für Mailcow, Rspamd und Amazon SES" \
+  org.opencontainers.image.description="E-Mail-Monitoring für Mailcow und Stalwart" \
   org.opencontainers.image.source="https://github.com/MaximilianGT500/relais" \
-  org.opencontainers.image.url="https://lunoxia-studio.de/relais" \
+  org.opencontainers.image.url="https://lunoxia-studio.de/relais/" \
   org.opencontainers.image.documentation="https://github.com/MaximilianGT500/relais#readme" \
   org.opencontainers.image.version="${VERSION}" \
   org.opencontainers.image.licenses="MIT"

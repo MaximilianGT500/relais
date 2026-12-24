@@ -1,4 +1,5 @@
 import { canonical, relativeName, toZoneText, type PlannedSet } from '../../../shared/records.ts'
+import { m } from '../../../shared/speech.ts'
 import {
   DnsApiError,
   DnsHttp,
@@ -28,7 +29,7 @@ interface CloudRecord {
   immutable: boolean
 }
 
-const FIXED = 'netcup verwaltet diesen Eintrag selbst'
+const FIXED = m`netcup verwaltet diesen Eintrag selbst`
 
 export class NetcupClient extends DnsHttp implements DnsClient {
   readonly #base: string
@@ -74,7 +75,7 @@ export class NetcupClient extends DnsHttp implements DnsClient {
   async #records(zone: ZoneRef): Promise<NativeRecord[]> {
     const revisions = await this.#pages<{ identifier: string; state: string }>(`/domain/${zone.id}/dns/revision`)
     const active = revisions.find((revision) => revision.state.toLowerCase() === 'active')
-    if (!active) throw new DnsApiError(`netcup hat für ${zone.name} keinen aktiven Stand der Zone`)
+    if (!active) throw new DnsApiError(m`netcup hat für ${zone.name} keinen aktiven Stand der Zone`)
     const { result } = await this.#ask<CloudRecord[]>(`/domain/${zone.id}/dns/revision/${encodeURIComponent(active.identifier)}/record`)
     return result.map((record) => ({
       id: record.identifier,
@@ -156,14 +157,14 @@ export class NetcupCcpClient extends DnsHttp implements DnsClient {
 
   async #post<T>(action: string, param: Record<string, unknown>): Promise<CcpAnswer<T>> {
     const { body } = await this.call<CcpAnswer<T>>(this.#url, { method: 'POST', json: { action, param: { ...this.#account, ...param } } })
-    if (!body) throw new DnsApiError('netcup antwortet nicht im erwarteten Format')
+    if (!body) throw new DnsApiError(m`netcup antwortet nicht im erwarteten Format`)
     return body
   }
 
   async #login() {
     const answer = await this.#post<{ apisessionid: string }>('login', { apipassword: this.#password })
     if (answer.statuscode !== 2000)
-      throw new DnsApiError(`netcup lehnt die Anmeldung ab: ${answer.longmessage || answer.shortmessage}`, 401)
+      throw new DnsApiError(m`netcup lehnt die Anmeldung ab: ${answer.longmessage || answer.shortmessage}`, 401)
     this.#session = answer.responsedata.apisessionid
   }
 
@@ -202,7 +203,7 @@ export class NetcupCcpClient extends DnsHttp implements DnsClient {
   async #records(zone: ZoneRef): Promise<NativeRecord[]> {
     const answer = await this.#ask<{ dnsrecords?: CcpRecord[] }>('infoDnsRecords', { domainname: zone.id })
     if (answer.statuscode !== 2000 && answer.statuscode !== EMPTY_ZONE)
-      throw new DnsApiError(`netcup meldet: ${answer.longmessage || answer.shortmessage}`)
+      throw new DnsApiError(m`netcup meldet: ${answer.longmessage || answer.shortmessage}`)
     return (answer.responsedata?.dnsrecords ?? []).map((record) => ({
       id: record.id,
       name: nameOf(record.hostname, zone.name),
@@ -246,6 +247,6 @@ export class NetcupCcpClient extends DnsHttp implements DnsClient {
     )
     if (dnsrecords.length === 0) return
     const answer = await this.#ask('updateDnsRecords', { domainname: zone.id, dnsrecordset: { dnsrecords } })
-    if (answer.statuscode !== 2000) throw new DnsApiError(`netcup meldet: ${answer.longmessage || answer.shortmessage}`)
+    if (answer.statuscode !== 2000) throw new DnsApiError(m`netcup meldet: ${answer.longmessage || answer.shortmessage}`)
   }
 }

@@ -1,5 +1,6 @@
 import { useState, type PointerEvent } from 'react'
 import { moment } from '../lib/format.ts'
+import { t } from '../lib/i18n.ts'
 import { Bubble, BubbleRows, TONES, niceTicks, timeTicks, useWidth, type Bounds } from './base.tsx'
 
 const BOTTOM = 24
@@ -17,7 +18,7 @@ export function LineChart({
   height = 160,
   format,
   limits = [],
-  color = TONES.ok,
+  color = TONES.taken,
   left = 52,
 }: {
   points: { ts: number; value: number }[]
@@ -58,7 +59,7 @@ export function LineChart({
           width={width}
           height={height}
           role="img"
-          aria-label={`${label}${last ? `, zuletzt ${format(last.value)}` : ''}`}
+          aria-label={last ? t`${label}, zuletzt ${format(last.value)}` : label}
           className="block overflow-visible"
         >
           {ticks.map((tick) => (

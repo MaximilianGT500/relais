@@ -71,15 +71,26 @@ jobs:
           for _ in $(seq 1 60); do
             if [ "$(docker inspect -f '{{.State.Health.Status}}' relais-test)" = "healthy" ]; then
               curl -fsS http://127.0.0.1:8095/healthz
-              docker logs relais-test 2>&1 | grep 'Einrichtungscode'
+              docker exec relais-test relais code
               docker exec relais-test relais users
-              docker exec relais-test relais backup | tar -tz
+              docker exec relais-test relais backup >sicherung.tar.gz
+              tar -tzf sicherung.tar.gz
               exit 0
             fi
             sleep 1
           done
           docker logs relais-test
           exit 1
+
+      - name: Umzug nach PostgreSQL prüfen
+        run: |
+          docker network create relais-test
+          docker run -d --name relais-db --network relais-test -e POSTGRES_USER=relais -e POSTGRES_PASSWORD=relais postgres:19-alpine
+          for _ in $(seq 1 60); do
+            if docker exec relais-db pg_isready -q -h 127.0.0.1 -U relais; then break; fi
+            sleep 1
+          done
+          docker run --rm -i --network relais-test -e DATABASE_URL=postgres://relais:relais@relais-db/relais relais:test relais restore <sicherung.tar.gz
 
       - name: Tags bestimmen
         id: meta
@@ -133,6 +144,6 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           awk -v version="$VERSION" '/^## / { found = ($2 == version); next } found { print }' CHANGELOG.md |
-            sed -E "s#\]\(([A-Za-z][^:)]*\.md)#](https://github.com/$GITHUB_REPOSITORY/blob/v$VERSION/\1#g" >notes.md
+            sed -E "s#\]\(([A-Za-z.][^:)]*)\)#](https://github.com/$GITHUB_REPOSITORY/blob/v$VERSION/\1)#g" >notes.md
           test -s notes.md
           gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Relais $VERSION" --notes-file notes.md
