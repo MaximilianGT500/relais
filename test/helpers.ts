@@ -56,7 +56,7 @@ export class FakeNetwork implements NetworkTools {
   }
 
   async probe(): Promise<ProbeOutcome> {
-    return { ok: true, latency: 1, banner: null, error: null, tls: null }
+    return { ok: true, reached: true, latency: 1, banner: null, error: null, tls: null }
   }
 
   async fetchText(url: string): Promise<string> {

@@ -4,6 +4,7 @@ import { connect as connectTls, type TLSSocket } from 'node:tls'
 import { m, type Text } from '../../shared/speech.ts'
 import type { Certificate } from '../../shared/types.ts'
 import { describeError, http } from '../lib/http.ts'
+import { pointerName } from '../lib/net.ts'
 import { Problem } from '../../shared/problem.ts'
 
 export type RecordType = 'A' | 'AAAA' | 'MX' | 'TXT' | 'CNAME' | 'PTR' | 'TLSA' | 'NS' | 'SRV' | 'CAA'
@@ -58,6 +59,7 @@ export interface ProbeTarget {
 
 export interface ProbeOutcome {
   ok: boolean
+  reached: boolean
   latency: number | null
   banner: string | null
   error: Text | null
@@ -203,7 +205,7 @@ function part(socket: Socket, farewell: string): Promise<void> {
   })
 }
 
-async function runProbe(target: ProbeTarget, sockets: Socket[]): Promise<ProbeOutcome> {
+async function runProbe(target: ProbeTarget, sockets: Socket[], onReached: () => void): Promise<ProbeOutcome> {
   const started = performance.now()
   const socket = connect({ host: target.host, port: target.port })
   sockets.push(socket)
@@ -211,6 +213,7 @@ async function runProbe(target: ProbeTarget, sockets: Socket[]): Promise<ProbeOu
     socket.once('connect', resolve)
     socket.once('error', reject)
   })
+  onReached()
   const latency = Math.round((performance.now() - started) * 10) / 10
   let active: Socket = socket
   let secure: TLSSocket | null = null
@@ -249,7 +252,7 @@ async function runProbe(target: ProbeTarget, sockets: Socket[]): Promise<ProbeOu
   }
   const tls = secure ? describeSession(secure) : null
   await part(active, farewell)
-  return { ok: true, latency, banner, error: null, tls }
+  return { ok: true, reached: true, latency, banner, error: null, tls }
 }
 
 function describeSession(socket: TLSSocket): ProbeOutcome['tls'] {
@@ -281,7 +284,7 @@ async function resolve(resolver: Resolver, type: RecordType, name: string): Prom
     case 'CNAME':
       return resolver.resolveCname(name)
     case 'PTR':
-      return resolver.resolvePtr(name)
+      return resolver.resolvePtr(pointerName(name))
     case 'NS':
       return (await resolver.resolveNs(name)).sort()
     case 'SRV':
@@ -324,15 +327,18 @@ export class LiveNetwork implements NetworkTools {
   async probe(target: ProbeTarget): Promise<ProbeOutcome> {
     const sockets: Socket[] = []
     let timer: NodeJS.Timeout | undefined
+    let reached = false
     try {
       return await Promise.race([
-        runProbe(target, sockets),
+        runProbe(target, sockets, () => {
+          reached = true
+        }),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(Object.assign(new Problem(m`Zeitüberschreitung`), { code: 'ETIMEDOUT' })), this.#timeout)
         }),
       ])
     } catch (error) {
-      return { ok: false, latency: null, banner: null, error: describeError(error), tls: null }
+      return { ok: false, reached, latency: null, banner: null, error: describeError(error), tls: null }
     } finally {
       clearTimeout(timer)
       for (const socket of sockets.toReversed()) {

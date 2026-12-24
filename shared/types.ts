@@ -386,6 +386,7 @@ export interface ProbeResult {
   port: number
   at: number
   ok: boolean
+  offered: boolean
   latency: number | null
   banner: string | null
   error: Text | null

@@ -23,7 +23,7 @@ import { speechOf } from '../lib/speech.ts'
 import { problemsOf } from '../lib/validation.ts'
 import { readReports } from '../parsers/reports.ts'
 import { isSettingsGroup } from '../settings.ts'
-import { checkBlocklists, checkDomain, checkDomains, runProbes } from '../sources/jobs-checks.ts'
+import { checkBlocklists, checkDomain, checkDomains, dropService, runProbes } from '../sources/jobs-checks.ts'
 import { ownDomains, serverInfo } from '../mail/directory.ts'
 import { receiveStalwart } from '../mail/jobs-stalwart.ts'
 import { refreshBans, refreshQuarantine, refreshQueue } from '../mail/jobs.ts'
@@ -534,6 +534,14 @@ export function createApp(ctx: Context, accounts: Accounts, alerts: AlertEngine,
 
   api.post('/services/check', async (c) => {
     await runProbes(ctx)
+    return c.json({ ok: true })
+  })
+
+  api.post('/services/drop', async (c) => {
+    const input = await body(c, z.object({ id: z.string().max(40) }))
+    const dropped = await dropService(ctx, input.id)
+    if (!dropped) return c.json({ error: m`Diesen Dienst kennt Relais nicht` }, 404)
+    await audit(c, m`Dienst nicht mehr überwacht`, `${dropped.host}:${dropped.port}`)
     return c.json({ ok: true })
   })
 

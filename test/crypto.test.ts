@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import { hashPassword, newTotpSecret, totpCode, Vault, verifyPassword, verifyTotp } from '../server/lib/crypto.ts'
-import { inNetwork, isPrivateAddress, reverseName } from '../server/lib/net.ts'
+import { inNetwork, isPrivateAddress, pointerName, reverseName } from '../server/lib/net.ts'
 
 test('Einmalcodes entsprechen den Testwerten aus RFC 6238', () => {
   const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
@@ -56,6 +56,8 @@ test('Netze und Adressen', () => {
   assert.equal(inNetwork('2001:db8::1', '203.0.113.0/24'), false)
   assert.equal(inNetwork('203.0.113.25', '0.0.0.0/0'), true)
   assert.equal(reverseName('203.0.113.25'), '25.113.0.203')
+  assert.equal(pointerName('203.0.113.25'), '25.113.0.203.in-addr.arpa')
+  assert.equal(pointerName('2001:db8::1'), `${reverseName('2001:db8::1')}.ip6.arpa`)
   assert.equal(reverseName('2001:db8::1'), '1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2')
   assert.deepEqual(
     ['10.0.0.1', '172.22.1.5', '192.168.1.1', '127.0.0.1', '::1', 'fd00::1', '::ffff:10.0.0.1'].map(isPrivateAddress),

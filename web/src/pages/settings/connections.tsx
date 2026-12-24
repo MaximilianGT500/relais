@@ -242,7 +242,7 @@ export function ChecksPanel({ settings }: Props) {
           draft={draft}
           name="probes"
           label={t`Ports und Zertifikate prüfen`}
-          hint={t`Baut alle 2 Minuten kurz eine Verbindung zu SMTP, IMAP, POP3, Sieve und Webmail auf.`}
+          hint={t`Baut alle 2 Minuten kurz eine Verbindung zu SMTP, IMAP, POP3, Sieve und Webmail auf. Was dein Server nicht anbietet, löst keinen Alarm aus.`}
         />
       </Form>
     </Panel>

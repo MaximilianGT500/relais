@@ -25,7 +25,7 @@ export async function prometheus(ctx: Context): Promise<string> {
     since,
   ])
   const queue = snapshots.data<QueueItem[]>('queue')
-  const probes = snapshots.data<ProbeResult[]>('probes') ?? []
+  const probes = (snapshots.data<ProbeResult[]>('probes') ?? []).filter((probe) => probe.offered !== false)
   const accounts = ctx.services.active().flatMap((service) => {
     const account = snapshots.data<ServiceAccount>(ctx.services.key(service.id, 'account'))
     return account ? [{ labels: { service: service.name, type: service.type }, account }] : []

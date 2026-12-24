@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { gzipSync } from 'node:zlib'
 import { strToU8, zipSync } from 'fflate'
-import { applyReturned, storeReport } from '../server/ingest/reports.ts'
+import { applyReturned, nameSenders, storeReport } from '../server/ingest/reports.ts'
 import { readReports } from '../server/parsers/reports.ts'
 import { readIntake } from '../server/sources/imap.ts'
 import { deliveriesOf, FakeNetwork, openRelais, readPostfixFixture } from './helpers.ts'
@@ -171,4 +171,33 @@ test('Spam-Meldungen der Empfänger werden der Nachricht zugeordnet', async () =
   assert.equal(await applyReturned(relais.ctx, intake.returned[0]!), true)
   assert.equal(await relais.ctx.db.value('SELECT count(*) FROM deliveries WHERE complaint_at IS NOT NULL'), 1)
   await relais.close()
+})
+
+test('Berichte ohne Servernamen bekommen ihn einmal nachgetragen', async (t) => {
+  const network = new FakeNetwork({ 'PTR 203.0.113.25': ['Mail.Example.com.'] })
+  const relais = await openRelais({}, network)
+  t.after(() => relais.close())
+  const { ctx } = relais
+  const report = await ctx.db.insert('dmarc_reports', {
+    hash: 'alt',
+    org: 'Google',
+    report_id: '1',
+    domain: 'example.com',
+    begin_at: 1,
+    end_at: 2,
+    policy: '{}',
+    received_at: 3,
+  })
+  const row = { report, n: 1, disposition: 'none', dkim: 'pass', spf: 'pass' }
+  await ctx.db.insert('dmarc_rows', { ...row, ip: '203.0.113.25' })
+  await ctx.db.insert('dmarc_rows', { ...row, ip: '203.0.113.99' })
+  await nameSenders(ctx)
+  const hosts = await ctx.db.all<{ host: string | null }>('SELECT host FROM dmarc_rows ORDER BY ip')
+  assert.deepEqual(
+    hosts.map(({ host }) => host),
+    ['mail.example.com', null],
+  )
+  const before = network.asked.length
+  await nameSenders(ctx)
+  assert.equal(network.asked.length, before)
 })

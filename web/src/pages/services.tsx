@@ -8,7 +8,7 @@ import { ColumnChart } from '../charts/columns.tsx'
 import { LineChart } from '../charts/lines.tsx'
 import { Meter, UptimeStrip } from '../charts/small.tsx'
 import { send, useApi, useSend } from '../lib/api.ts'
-import { ago, ahead, bytes, count, date, DAY, duration, percent, plural, span, stamp } from '../lib/format.ts'
+import { ago, ahead, bytes, count, date, DAY, duration, list, percent, plural, span, stamp } from '../lib/format.ts'
 import { say, t } from '../lib/i18n.ts'
 import { useFilters, useGo, useRange } from '../lib/search.ts'
 import { useServer } from '../lib/ways.ts'
@@ -52,43 +52,74 @@ function CertificateNote({ probe }: { probe: ProbeEntry }) {
 }
 
 function Probes({ data }: { data: ServiceOverview }) {
+  const admin = useAdmin()
+  const drop = useSend((id: string) => send('POST', 'services/drop', { id }), ['services', 'badges'])
+  const [watched, idle] = [data.probes.filter((probe) => probe.offered !== false), data.probes.filter((probe) => probe.offered === false)]
   return (
-    <ul>
-      {data.probes.map((probe) => (
-        <li
-          key={probe.id}
-          className="grid grid-cols-1 items-center gap-x-8 gap-y-2 border-b border-line py-3 text-sm md:grid-cols-[190px_minmax(0,1fr)_76px_84px_170px]"
-        >
-          <div className="flex items-baseline gap-2.5">
-            <Dot inline tone={probe.ok ? 'ok' : 'fail'} />
-            <span className="min-w-0">
-              <span className="font-medium">{say(probe.title)}</span>
-              <span className="num block truncate text-xs text-faint">
-                {probe.host}:{probe.port}
+    <>
+      <ul>
+        {watched.map((probe) => (
+          <li
+            key={probe.id}
+            className="grid grid-cols-1 items-center gap-x-8 gap-y-2 border-b border-line py-3 text-sm md:grid-cols-[190px_minmax(0,1fr)_76px_84px_170px]"
+          >
+            <div className="flex items-baseline gap-2.5">
+              <Dot inline tone={probe.ok ? 'ok' : 'fail'} />
+              <span className="min-w-0">
+                <span className="font-medium">{say(probe.title)}</span>
+                <span className="num block truncate text-xs text-faint">
+                  {probe.host}:{probe.port}
+                </span>
               </span>
-            </span>
-          </div>
-          <div className="min-w-0">
-            <UptimeStrip
-              slots={probe.strip}
-              since={data.since}
-              slotLength={data.slot}
-              label={t`Erreichbarkeit von ${probe.title} in den letzten 24 Stunden`}
-            />
-            {probe.error && <p className="mt-1 text-xs text-fail">{say(probe.error)}</p>}
-          </div>
-          <div className="flex gap-x-6 md:contents">
-            <span className="num text-soft md:text-right">{probe.latency === null ? '–' : span(Math.round(probe.latency))}</span>
-            <Tip text={t`Erreichbar in den letzten 30 Tagen`}>
-              <span className="num text-soft md:text-right">{percent(probe.uptime, 2)}</span>
-            </Tip>
-            <span className="md:text-right">
-              <CertificateNote probe={probe} />
-            </span>
-          </div>
-        </li>
-      ))}
-    </ul>
+            </div>
+            <div className="min-w-0">
+              <UptimeStrip
+                slots={probe.strip}
+                since={data.since}
+                slotLength={data.slot}
+                label={t`Erreichbarkeit von ${probe.title} in den letzten 24 Stunden`}
+              />
+              {!probe.ok && (
+                <p className="mt-1 flex flex-wrap gap-x-3 text-xs">
+                  {probe.error && <span className="text-fail">{say(probe.error)}</span>}
+                  {admin && (
+                    <Confirm
+                      trigger={
+                        <button
+                          type="button"
+                          className="text-soft underline underline-offset-4 hover:text-ink"
+                        >{t`Nicht mehr überwachen`}</button>
+                      }
+                      title={t`${probe.title} nicht mehr überwachen?`}
+                      text={t`Richtig, wenn dein Server den Dienst nicht mehr anbietet. Der Alarm schließt sich dann. Antwortet Port ${probe.port} wieder, überwacht Relais ihn von selbst.`}
+                      action={t`Nicht mehr überwachen`}
+                      onConfirm={() =>
+                        drop.mutateAsync(probe.id).then(() => notify(t`Wird nicht mehr überwacht`, say(probe.title)), complain)
+                      }
+                    />
+                  )}
+                </p>
+              )}
+            </div>
+            <div className="flex gap-x-6 md:contents">
+              <span className="num text-soft md:text-right">{probe.latency === null ? '–' : span(Math.round(probe.latency))}</span>
+              <Tip text={t`Erreichbar in den letzten 30 Tagen`}>
+                <span className="num text-soft md:text-right">{percent(probe.uptime, 2)}</span>
+              </Tip>
+              <span className="md:text-right">
+                <CertificateNote probe={probe} />
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {idle.length > 0 && (
+        <div className="max-w-prose pt-4 text-sm">
+          <p>{t`Nicht überwacht: ${list(idle.map((probe) => `${say(probe.title)} (${probe.port})`))}`}</p>
+          <p className="mt-0.5 text-faint">{t`Dort antwortet nichts, deshalb gelten diese Dienste als nicht angeboten. Sobald sich das ändert, überwacht Relais sie von selbst.`}</p>
+        </div>
+      )}
+    </>
   )
 }
 

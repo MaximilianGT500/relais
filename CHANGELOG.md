@@ -2,6 +2,23 @@
 
 Alle wichtigen Änderungen an Relais stehen in dieser Datei. Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 2.0.1 (2026-12-24)
+
+Zwei falsche Alarme weniger: Relais liest Reverse DNS jetzt richtig und erwartet nur noch Dienste, die dein Server auch anbietet.
+
+### Verbessert
+
+- **Ports**: Ein Dienst gilt erst als angeboten, wenn er einmal geantwortet hat. Vorher löst er keinen Alarm aus und steht auf der Seite **Dienste** unter „Nicht überwacht“. Port 25 prüft Relais immer. Schaltest du einen Dienst später ab, nimmst du ihn dort mit **Nicht mehr überwachen** heraus
+
+### Behoben
+
+- **Reverse DNS** meldete immer „Kein Reverse DNS“, auch wenn der Eintrag stimmte
+- In den DMARC-Berichten fehlte bei jedem Server der Name. Bei schon eingelesenen Berichten trägt Relais ihn nach
+
+### Update
+
+Es ist nichts weiter zu tun. Falsche Alarme zu Reverse DNS und nicht angebotenen Diensten schließen sich nach dem Update von selbst.
+
 ## 2.0.0 (2026-12-24)
 
 Relais versteht jetzt auch Stalwart, bindet elf Versanddienste an, speichert auf Wunsch in PostgreSQL und spricht sechs Sprachen.

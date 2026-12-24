@@ -10,11 +10,9 @@ export async function storeReport(ctx: Context, parsed: ParsedReport): Promise<b
   return parsed.kind === 'dmarc' ? storeDmarc(ctx, parsed.report) : storeTls(ctx, parsed.report)
 }
 
-async function storeDmarc(ctx: Context, report: Extract<ParsedReport, { kind: 'dmarc' }>['report']): Promise<boolean> {
-  const hash = shortHash([report.org, report.reportId, report.domain, report.begin, report.end].join('|'))
-  if (await ctx.db.get('SELECT 1 FROM dmarc_reports WHERE hash = ?', [hash])) return false
+async function hostsOf(ctx: Context, ips: string[]): Promise<Map<string, string | null>> {
   const hosts = new Map<string, string | null>()
-  const pending = [...new Set(report.rows.map((row) => row.ip))].slice(0, 400)
+  const pending = [...ips]
   await Promise.all(
     Array.from({ length: 8 }, async () => {
       for (let ip = pending.pop(); ip; ip = pending.pop()) {
@@ -28,6 +26,26 @@ async function storeDmarc(ctx: Context, report: Extract<ParsedReport, { kind: 'd
       }
     }),
   )
+  return hosts
+}
+
+const NAMED = 'reports.named'
+
+export async function nameSenders(ctx: Context): Promise<void> {
+  if (ctx.cursors.get<boolean>(NAMED)) return
+  const rows = await ctx.db.all<{ ip: string }>('SELECT ip FROM dmarc_rows WHERE host IS NULL GROUP BY ip ORDER BY max(id) DESC LIMIT 2000')
+  const hosts = await hostsOf(
+    ctx,
+    rows.map((row) => row.ip),
+  )
+  for (const [ip, host] of hosts) if (host) await ctx.db.run('UPDATE dmarc_rows SET host = ? WHERE ip = ? AND host IS NULL', [host, ip])
+  if (rows.length === 0 || [...hosts.values()].some(Boolean)) await ctx.cursors.set(NAMED, true)
+}
+
+async function storeDmarc(ctx: Context, report: Extract<ParsedReport, { kind: 'dmarc' }>['report']): Promise<boolean> {
+  const hash = shortHash([report.org, report.reportId, report.domain, report.begin, report.end].join('|'))
+  if (await ctx.db.get('SELECT 1 FROM dmarc_reports WHERE hash = ?', [hash])) return false
+  const hosts = await hostsOf(ctx, [...new Set(report.rows.map((row) => row.ip))].slice(0, 400))
   await ctx.db.tx(async () => {
     const id = await ctx.db.insert('dmarc_reports', {
       hash,

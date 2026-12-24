@@ -84,6 +84,7 @@ export class DemoNetwork implements NetworkTools {
     }
     return {
       ok: true,
+      reached: true,
       latency: Math.round(this.#dice.between(9, 24) * 10) / 10,
       banner: banners[target.greeting] ?? null,
       error: null,

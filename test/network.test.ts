@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createSocket } from 'node:dgram'
 import { createServer, type AddressInfo, type Socket } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import { TLSSocket } from 'node:tls'
@@ -84,4 +85,64 @@ test('Ablehnungen und fehlende Verschlüsselung werden benannt', async (t) => {
   const closed = await listen(t, (_, socket) => (socket.end(), () => {}))
   assert.equal((await probe(closed, 'smtp')).error, 'Verbindung geschlossen')
   assert.equal((await probe(1, 'smtp')).error, 'Verbindung abgelehnt')
+})
+
+function questionOf(packet: Buffer): { name: string; end: number } {
+  const labels: string[] = []
+  let at = 12
+  while (packet[at]! > 0) {
+    labels.push(packet.toString('ascii', at + 1, at + 1 + packet[at]!))
+    at += packet[at]! + 1
+  }
+  return { name: labels.join('.').toLowerCase(), end: at + 5 }
+}
+
+const encoded = (name: string) =>
+  Buffer.concat([...name.split('.').map((label) => Buffer.from([label.length, ...Buffer.from(label)])), Buffer.from([0])])
+
+async function nameserver(t: TestContext, pointers: Record<string, string>) {
+  const asked: string[] = []
+  const server = createSocket('udp4')
+  server.on('message', (packet, sender) => {
+    const { name, end } = questionOf(packet)
+    asked.push(name)
+    const target = pointers[name]
+    const header = Buffer.from([packet[0]!, packet[1]!, 0x81, target ? 0x80 : 0x83, 0, 1, 0, target ? 1 : 0, 0, 0, 0, 0])
+    const data = target ? encoded(target) : Buffer.alloc(0)
+    const answer = target ? Buffer.concat([Buffer.from([0xc0, 12, 0, 12, 0, 1, 0, 0, 0, 60, 0, data.length]), data]) : data
+    server.send(Buffer.concat([header, packet.subarray(12, end), answer]), sender.port, sender.address)
+  })
+  await new Promise<void>((resolve) => server.bind(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  return { asked, address: `127.0.0.1:${server.address().port}` }
+}
+
+test('Reverse DNS fragt den Namen in der Reverse-Zone, nicht die nackte IP', async (t) => {
+  const six = `${'0.'.repeat(22)}`
+  const { asked, address } = await nameserver(t, {
+    '25.113.0.203.in-addr.arpa': 'mail.example.com',
+    [`5.2.${six}8.b.d.0.1.0.0.2.ip6.arpa`]: 'mail.example.com',
+  })
+  const network = new LiveNetwork([address])
+  assert.deepEqual(await network.lookup('PTR', '203.0.113.25'), ['mail.example.com'])
+  assert.deepEqual(await network.ask(address, 'PTR', '2001:db8::25'), ['mail.example.com'])
+  assert.deepEqual(await network.lookup('PTR', '203.0.113.26'), [])
+  assert.equal(asked[0], '25.113.0.203.in-addr.arpa')
+})
+
+test('ein geschlossener Port ist etwas anderes als ein Dienst, der falsch antwortet', async (t) => {
+  const port = await listen(t, (say) => {
+    say('554 heute nicht\r\n')
+    return () => {}
+  })
+  const wrong = await probe(port, 'smtp')
+  assert.deepEqual([wrong.ok, wrong.reached], [false, true])
+  const closed = await new Promise<number>((resolve) => {
+    const server = createServer().listen(0, '127.0.0.1', () => {
+      const free = (server.address() as AddressInfo).port
+      server.close(() => resolve(free))
+    })
+  })
+  const refused = await probe(closed, 'smtp')
+  assert.deepEqual([refused.ok, refused.reached, refused.error], [false, false, 'Verbindung abgelehnt'])
 })

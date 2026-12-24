@@ -551,7 +551,7 @@ export const RULES: RuleDefinition[] = [
       if (!probes) return null
       const down: ProbeResult[] = []
       for (const probe of probes) {
-        if (probe.ok) continue
+        if (probe.ok || probe.offered === false) continue
         const recent = await ctx.db.all<{ value: number }>(
           "SELECT value FROM gauges WHERE metric = 'probe.ok' AND dim = ? ORDER BY ts DESC LIMIT ?",
           [probe.id, params.checks!],

@@ -30,6 +30,11 @@ export function reverseName(ip: string): string {
   return expandIPv6(ip).join('').split('').reverse().join('.')
 }
 
+export function pointerName(ip: string): string {
+  if (isIPv4(ip)) return `${reverseName(ip)}.in-addr.arpa`
+  return isIPv6(ip) ? `${reverseName(ip)}.ip6.arpa` : ip
+}
+
 function toBits(ip: string): { bits: bigint; width: number } | null {
   if (isIPv4(ip)) return { bits: ip.split('.').reduce((sum, part) => (sum << 8n) | BigInt(Number(part)), 0n), width: 32 }
   if (isIPv6(ip)) return { bits: BigInt(`0x${expandIPv6(ip).join('')}`), width: 128 }

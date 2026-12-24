@@ -1,5 +1,6 @@
 import { m, type Text } from '../shared/speech.ts'
 import type { Context } from './context.ts'
+import { nameSenders } from './ingest/reports.ts'
 import { plural } from './lib/format.ts'
 import { compact } from './stats.ts'
 
@@ -48,5 +49,14 @@ export async function clean(ctx: Context, now = Date.now()): Promise<Text> {
 }
 
 export function registerHousekeeping(ctx: Context) {
-  ctx.scheduler.add({ id: 'system.clean', title: m`Aufbewahrung`, group: 'system', every: () => HOUR, run: async () => clean(ctx) })
+  ctx.scheduler.add({
+    id: 'system.clean',
+    title: m`Aufbewahrung`,
+    group: 'system',
+    every: () => HOUR,
+    run: async () => {
+      await nameSenders(ctx)
+      return clean(ctx)
+    },
+  })
 }

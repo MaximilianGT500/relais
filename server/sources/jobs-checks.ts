@@ -234,38 +234,74 @@ export function probeTargets(host: string): NamedTarget[] {
   ]
 }
 
-export async function runProbes(ctx: Context): Promise<Text> {
+const ALWAYS_OFFERED = 'smtp'
+const OFFERED = 'services.offered'
+
+interface Offered {
+  host: string
+  ids: string[]
+}
+
+async function offeredServices(ctx: Context, host: string): Promise<string[]> {
+  const known = ctx.cursors.get<Offered>(OFFERED)
+  if (known) return known.host === host ? known.ids : [ALWAYS_OFFERED]
+  const answered = await ctx.db.all<{ dim: string }>("SELECT DISTINCT dim FROM gauges WHERE metric = 'probe.ok' AND value > 0")
+  return [...new Set([ALWAYS_OFFERED, ...answered.map((row) => row.dim)])]
+}
+
+export async function dropService(ctx: Context, id: string): Promise<ProbeResult | null> {
+  const probes = ctx.snapshots.get<ProbeResult[]>('probes')
+  const dropped = probes?.data.find((probe) => probe.id === id)
+  if (!probes || !dropped) return null
   const host = mailHostname(ctx)
-  const targets = probeTargets(host)
-  const at = Date.now()
-  const results = await Promise.all(
-    targets.map(async (target): Promise<ProbeResult> => {
-      const outcome = await ctx.network.probe(target)
-      if (target.id === 'smtp' && outcome.tls) {
-        await ctx.snapshots.put('smtp.fingerprints', {
-          spki: createHash('sha256').update(Buffer.from(outcome.tls.spki, 'base64')).digest('hex'),
-          certificate: outcome.tls.certificate.fingerprint.replaceAll(':', '').toLowerCase(),
-        })
-      }
-      await ctx.gauges.record('probe.ok', outcome.ok ? 1 : 0, target.id, at)
-      if (outcome.latency !== null) await ctx.gauges.record('probe.latency', outcome.latency, target.id, at)
-      return {
-        id: target.id,
-        title: target.title,
-        host,
-        port: target.port,
-        at,
-        ok: outcome.ok,
-        latency: outcome.latency,
-        banner: outcome.banner,
-        error: outcome.error,
-        tls: outcome.tls ? { protocol: outcome.tls.protocol, cipher: outcome.tls.cipher, certificate: outcome.tls.certificate } : null,
-      }
-    }),
+  const ids = (await offeredServices(ctx, host)).filter((entry) => entry !== id)
+  await ctx.cursors.set(OFFERED, { host, ids } satisfies Offered)
+  await ctx.snapshots.put(
+    'probes',
+    probes.data.map((probe) => (probe === dropped ? { ...probe, offered: false } : probe)),
+    probes.at,
   )
+  return dropped
+}
+
+export async function runProbes(ctx: Context, at = Date.now()): Promise<Text> {
+  const host = mailHostname(ctx)
+  const outcomes = await Promise.all(probeTargets(host).map(async (target) => ({ target, outcome: await ctx.network.probe(target) })))
+  const known = await offeredServices(ctx, host)
+  const reached = outcomes.filter(({ outcome }) => outcome.reached).map(({ target }) => target.id)
+  const ids = [...new Set([...known, ...reached])]
+  if (ctx.cursors.get<Offered>(OFFERED)?.host !== host || ids.length !== known.length)
+    await ctx.cursors.set(OFFERED, { host, ids } satisfies Offered)
+
+  const results: ProbeResult[] = []
+  for (const { target, outcome } of outcomes) {
+    const offered = ids.includes(target.id)
+    if (target.id === 'smtp' && outcome.tls) {
+      await ctx.snapshots.put('smtp.fingerprints', {
+        spki: createHash('sha256').update(Buffer.from(outcome.tls.spki, 'base64')).digest('hex'),
+        certificate: outcome.tls.certificate.fingerprint.replaceAll(':', '').toLowerCase(),
+      })
+    }
+    if (offered) await ctx.gauges.record('probe.ok', outcome.ok ? 1 : 0, target.id, at)
+    if (outcome.latency !== null) await ctx.gauges.record('probe.latency', outcome.latency, target.id, at)
+    results.push({
+      id: target.id,
+      title: target.title,
+      host,
+      port: target.port,
+      at,
+      ok: outcome.ok,
+      offered,
+      latency: outcome.latency,
+      banner: outcome.banner,
+      error: outcome.error,
+      tls: outcome.tls ? { protocol: outcome.tls.protocol, cipher: outcome.tls.cipher, certificate: outcome.tls.certificate } : null,
+    })
+  }
   await ctx.snapshots.put('probes', results)
-  const down = results.filter((result) => !result.ok).length
-  return down === 0 ? m`Alle Dienste antworten` : m`${down} von ${results.length} Diensten antworten nicht`
+  const watched = results.filter((result) => result.offered)
+  const down = watched.filter((result) => !result.ok).length
+  return down === 0 ? m`Alle Dienste antworten` : m`${down} von ${watched.length} Diensten antworten nicht`
 }
 
 export function registerChecks(ctx: Context) {
