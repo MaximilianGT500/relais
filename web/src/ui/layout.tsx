@@ -118,7 +118,7 @@ export function Tabs({
             {tab.count ? <span className="num text-faint">{count(tab.count)}</span> : null}
           </BaseTabs.Tab>
         ))}
-        <BaseTabs.Indicator className="absolute bottom-0 left-0 h-px w-(--active-tab-width) translate-x-(--active-tab-left) bg-white transition-[translate,width] duration-200 ease-out" />
+        <BaseTabs.Indicator className="absolute bottom-0 left-0 h-px w-(--active-tab-width) translate-x-(--active-tab-left) bg-bright transition-[translate,width] duration-200 ease-out" />
       </BaseTabs.List>
     </BaseTabs.Root>
   )

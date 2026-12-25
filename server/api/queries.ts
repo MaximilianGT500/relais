@@ -1,5 +1,6 @@
 import type { FailureKind } from '../../shared/failures.ts'
-import { routeTitle } from '../../shared/routes.ts'
+import { routeTitle, serviceOfHost } from '../../shared/routes.ts'
+import { splitWay, type ServiceType } from '../../shared/services.ts'
 import { m } from '../../shared/speech.ts'
 import { ACTION_ORDER, type Direction, type ScanAction, type Status } from '../../shared/status.ts'
 import type {
@@ -152,8 +153,10 @@ function whereDeliveries(db: Db, filter: DeliveryFilter, bounds: Bounds): { sql:
   }
   if (filter.via === 'direct') parts.push('d.via IS NULL')
   else if (filter.via) {
+    const { type, passage } = splitWay(filter.via)
     parts.push('d.via = :via')
-    params.via = filter.via
+    params.via = type
+    if (passage) parts.push(passage === 'server' ? "d.source = 'server'" : "d.source <> 'server'")
   }
   if (filter.open) parts.push('d.ack_at IS NULL')
   if (filter.complaint) parts.push('d.complaint_at IS NOT NULL')
@@ -377,6 +380,15 @@ function leadOf(ctx: Context, incidents: IncidentItem[], openBounces: number, la
       detail,
     }
   return { tone: 'ok', headline: m`Alles wird zugestellt.`, detail }
+}
+
+export async function unconnectedServices(ctx: Context): Promise<ServiceType[]> {
+  const used = await ctx.db.all<{ via: ServiceType }>('SELECT DISTINCT via FROM deliveries WHERE via IS NOT NULL AND last_at >= ?', [
+    Date.now() - 7 * DAY,
+  ])
+  const routes = (ctx.snapshots.data<MailRoute[]>('routes') ?? []).filter((route) => route.active).map((route) => serviceOfHost(route.host))
+  const connected = new Set(ctx.services.active().map((service) => service.type))
+  return [...new Set([...used.map((row) => row.via), ...routes])].filter((type) => type !== null && !connected.has(type)) as ServiceType[]
 }
 
 export async function overview(ctx: Context, range: Range): Promise<OverviewData> {

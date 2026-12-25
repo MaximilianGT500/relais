@@ -23,6 +23,7 @@ import { LanguageSelect } from './language.tsx'
 import { NAV, pageFor } from './nav.ts'
 import { Palette } from './palette.tsx'
 import { useSession } from './session.tsx'
+import { ThemeSelect } from './theme.tsx'
 
 function useNow(pause = 1000): number {
   const [now, setNow] = useState(Date.now)
@@ -123,7 +124,10 @@ function UserMenu() {
   if (demo)
     return (
       <div className="grid gap-1">
-        <LanguageSelect quiet className="-mx-3 h-7 text-xs" />
+        <div className="flex items-center justify-between gap-3">
+          <LanguageSelect quiet className="-mx-3 h-7 text-xs" />
+          <ThemeSelect />
+        </div>
         <div className="flex justify-between gap-3 text-xs text-faint">
           {t`Demo mit erfundenen Daten`}
           {home && <a href={home} className="shrink-0 text-soft underline underline-offset-4 hover:text-ink">{t`Website`}</a>}
@@ -138,7 +142,7 @@ function UserMenu() {
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner side="top" align="start" sideOffset={6} className="z-50">
-          <Menu.Popup className="min-w-48 rounded-lg border border-edge bg-sheet p-1 text-sm shadow-2xl shadow-black outline-hidden">
+          <Menu.Popup className="min-w-48 rounded-lg border border-edge bg-sheet p-1 text-sm shadow-2xl shadow-shade outline-hidden">
             <Menu.Item
               onClick={() => void navigate({ to: '/einstellungen', search: { section: 'account' } as never })}
               className="cursor-default rounded-md px-3 py-1.5 outline-hidden data-highlighted:bg-raise"
@@ -147,7 +151,10 @@ function UserMenu() {
               onClick={() => void logout()}
               className="cursor-default rounded-md px-3 py-1.5 outline-hidden data-highlighted:bg-raise"
             >{t`Abmelden`}</Menu.Item>
-            <div className="mt-1 border-t border-line px-3 pt-2 pb-1 text-xs text-faint">Relais {version}</div>
+            <div className="mt-1 grid gap-2 border-t border-line px-3 pt-2 pb-1 text-xs text-faint">
+              <ThemeSelect />
+              Relais {version}
+            </div>
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
@@ -265,7 +272,7 @@ export function Shell() {
     <div className="lg:grid lg:grid-cols-[232px_minmax(0,1fr)]">
       <a
         href="#inhalt"
-        className="sr-only z-50 rounded-md bg-white px-3 py-2 text-black focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
+        className="sr-only z-50 rounded-md bg-bright px-3 py-2 text-ground focus:not-sr-only focus:fixed focus:top-3 focus:left-3"
       >{t`Zum Inhalt springen`}</a>
       <aside className="sticky top-0 hidden h-dvh flex-col border-r border-line px-6 pt-7 pb-5 lg:flex flat:pt-5 flat:pb-4">
         <Link to="/" className="mb-6 flex items-center gap-2.5 text-lg font-medium tracking-[-0.02em] flat:mb-4">
@@ -290,7 +297,7 @@ export function Shell() {
         </div>
       </aside>
 
-      <header className="sticky top-0 z-30 flex h-14 items-center gap-1 border-b border-line bg-black px-4 lg:hidden">
+      <header className="sticky top-0 z-30 flex h-14 items-center gap-1 border-b border-line bg-ground px-4 lg:hidden">
         <Link to="/" className="mr-auto flex items-center gap-2.5 text-lg font-medium tracking-[-0.02em]">
           <Logo />
           Relais
@@ -300,7 +307,7 @@ export function Shell() {
       </header>
       <BaseDialog.Root open={menu} onOpenChange={setMenu}>
         <BaseDialog.Portal>
-          <BaseDialog.Popup className="fixed inset-0 z-40 flex flex-col bg-black outline-hidden lg:hidden">
+          <BaseDialog.Popup className="fixed inset-0 z-40 flex flex-col bg-ground outline-hidden lg:hidden">
             <div className="flex h-14 shrink-0 items-center border-b border-line px-4">
               <BaseDialog.Title className="mr-auto text-lg font-medium">{t`Menü`}</BaseDialog.Title>
               <BaseDialog.Close

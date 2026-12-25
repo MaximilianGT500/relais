@@ -6,23 +6,27 @@ import { Button, Tip } from '../ui/controls.tsx'
 import { cx } from '../ui/cx.ts'
 
 export const TONES = {
-  bright: '#d6d6d6',
-  mid: '#8c8c8c',
-  low: '#5f5f5f',
-  ok: '#12a37f',
-  wait: '#f5a524',
-  fail: '#ff5147',
-  open: '#0c6b54',
-  taken: '#6cbcf7',
-  delayed: '#3a82d6',
-  refused: '#2f5a9e',
-  junk: '#8b98ab',
-  grid: '#1f1f1f',
-  axis: '#7c7c7c',
-  rule: '#a3a3a3',
+  bright: 'var(--tone-bright)',
+  mid: 'var(--tone-mid)',
+  low: 'var(--tone-low)',
+  ok: 'var(--tone-ok)',
+  wait: 'var(--tone-wait)',
+  fail: 'var(--tone-fail)',
+  open: 'var(--tone-open)',
+  taken: 'var(--tone-taken)',
+  delayed: 'var(--tone-delayed)',
+  refused: 'var(--tone-refused)',
+  junk: 'var(--tone-junk)',
+  grid: 'var(--tone-grid)',
+  axis: 'var(--tone-axis)',
+  rule: 'var(--tone-rule)',
+  base: 'var(--tone-base)',
+  cross: 'var(--tone-cross)',
+  ground: 'var(--tone-ground)',
+  blank: 'var(--tone-blank)',
 } as const
 
-export const WAY_TONES = ['#8f73ff', '#f08cc6', '#b8702a', '#b0288c', '#35b5c4']
+export const WAY_TONES = [1, 2, 3, 4, 5].map((slot) => `var(--tone-way-${slot})`)
 
 export interface Series {
   key: string
@@ -167,7 +171,7 @@ export function Bubble({ x, width, children }: { x: number; width: number; child
   const right = x > width / 2
   return (
     <div
-      className="pointer-events-none absolute top-0 z-10 min-w-36 rounded-md border border-edge bg-sheet px-3 py-2 text-sm shadow-xl shadow-black"
+      className="pointer-events-none absolute top-0 z-10 min-w-36 rounded-md border border-edge bg-sheet px-3 py-2 text-sm shadow-xl shadow-shade"
       style={right ? { right: width - x + 12 } : { left: x + 12 }}
     >
       {children}
@@ -194,7 +198,7 @@ export function DataTable({ head, rows, className }: { head: string[]; rows: (st
   return (
     <div className={cx('max-h-72 overflow-auto', className)}>
       <table className="w-full text-sm">
-        <thead className="sticky top-0 bg-black">
+        <thead className="sticky top-0 bg-ground">
           <tr>
             {head.map((title, index) => (
               <th

@@ -119,7 +119,7 @@ export class OvhClient extends DnsHttp implements DnsClient {
     const path = `/domain/zone/${zone.id}/record`
     const input = (draft: RecordDraft, native = '') => ({
       subDomain: relativeName(draft.name, zone.name),
-      target: RAW_TEXTS.has(native) ? draft.value : toZoneText(draft.type, draft.value),
+      target: draft.type === 'TXT' && native !== 'SPF' ? draft.value : toZoneText(draft.type, draft.value),
       ttl: Math.max(draft.ttl ?? 3600, 60),
     })
     const operations = operationsFor(await this.#records(zone), changes)

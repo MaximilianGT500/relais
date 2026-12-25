@@ -12,6 +12,7 @@ import { useApi } from '../../lib/api.ts'
 import { agoLong, count, DAY, percent, plural } from '../../lib/format.ts'
 import { say, t } from '../../lib/i18n.ts'
 import { useRange } from '../../lib/search.ts'
+import { useServer } from '../../lib/ways.ts'
 import { Button } from '../../ui/controls.tsx'
 import { Columns, Figure, Figures, Loaded, Page, RangePicker, Section } from '../../ui/layout.tsx'
 import { CheckMark } from '../../ui/marks.tsx'
@@ -122,7 +123,8 @@ function Summary({ data }: { data: SendingDetail }) {
 }
 
 function Content({ data }: { data: SendingDetail }) {
-  const { item, engagement } = data
+  const { item, engagement, passages } = data
+  const server = useServer()
   const reported = data.statistics?.data ?? []
   const blind = item.intake === 'none' || (item.intake === 'push' && !item.live)
   const numbers = blind && reported.length > 0 ? daily(reported) : null
@@ -145,9 +147,16 @@ function Content({ data }: { data: SendingDetail }) {
       <Section
         title={t`Ergebnisse`}
         note={
-          engagement.delivered > 0 && engagement.opened + engagement.clicked + engagement.complained > 0
-            ? t`${percent(engagement.opened / engagement.delivered, 0)} geöffnet, ${percent(engagement.clicked / engagement.delivered, 0)} geklickt, ${plural(engagement.complained, t`Beschwerde`, t`Beschwerden`)}`
-            : undefined
+          [
+            passages.app > 0 && passages.server > 0
+              ? t`${count(passages.app)} direkt übergeben, ${count(passages.server)} über ${server.title}`
+              : null,
+            engagement.delivered > 0 && engagement.opened + engagement.clicked + engagement.complained > 0
+              ? t`${percent(engagement.opened / engagement.delivered, 0)} geöffnet, ${percent(engagement.clicked / engagement.delivered, 0)} geklickt, ${plural(engagement.complained, t`Beschwerde`, t`Beschwerden`)}`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(', ') || undefined
         }
       >
         <ColumnChart points={data.series} bounds={data.range} series={SERIES} label={t`Ergebnisse über ${item.name}`} height={220} />

@@ -291,6 +291,7 @@ export function createApp(ctx: Context, accounts: Accounts, alerts: AlertEngine,
       server: serverInfo(ctx),
       rspamd: ctx.clients().rspamd.configured,
       sending: ctx.services.active().map(({ id, type, name }) => ({ id, type, name })),
+      unconnected: await query.unconnectedServices(ctx),
       sources: ctx.scheduler
         .status()
         .map(({ id, title, group, enabled, ok, lastOkAt, lastError }) => ({ id, title, group, enabled, ok, lastOkAt, lastError })),

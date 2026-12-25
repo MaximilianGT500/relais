@@ -138,9 +138,9 @@ export interface Reply<T> {
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-function waitFor(headers: HttpResult['headers']): number {
+function waitFor(headers: HttpResult['headers'], attempt: number): number {
   const seconds = Number(headers['retry-after'])
-  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 1500
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 1500 * 2 ** attempt
 }
 
 export abstract class DnsHttp {
@@ -169,8 +169,8 @@ export abstract class DnsHttp {
         ...(json === undefined ? {} : { body: JSON.stringify(json) }),
         headers: { ...(json === undefined ? {} : { 'content-type': 'application/json' }), ...rest.headers },
       })
-      const wait = waitFor(response.headers)
-      if (response.status === 429 && attempt < 3 && wait <= 15_000) {
+      const wait = waitFor(response.headers, attempt)
+      if (response.status === 429 && attempt < 4 && wait <= 15_000) {
         await pause(wait)
         continue
       }

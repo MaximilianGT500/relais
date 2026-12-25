@@ -130,17 +130,25 @@ export const subjectColumn: Column<DeliveryItem> = {
     ),
 }
 
+function Path({ item }: { item: DeliveryItem }) {
+  const { title } = useServer()
+  if (item.direction !== 'out' && item.direction !== 'forward') return say(DIRECTIONS[item.direction])
+  const provider = providerName(item.provider)
+  if (!item.via) return provider
+  const service = SERVICES[item.via].title
+  return (
+    <span title={item.source === 'server' ? t`${provider}, von ${title} über ${service}` : t`${provider}, direkt über ${service}`}>
+      {provider}, {service}
+    </span>
+  )
+}
+
 export const providerColumn: Column<DeliveryItem> = {
   key: 'provider',
   title: t`Weg`,
-  className: 'w-[128px] @max-[70rem]:w-[124px] max-xl:hidden',
+  className: 'w-[176px] @max-[70rem]:w-[124px] max-xl:hidden',
   cell: 'text-soft',
-  render: (item) =>
-    say(
-      item.direction === 'out' || item.direction === 'forward'
-        ? `${providerName(item.provider)}${item.via ? `, ${SERVICES[item.via].title}` : ''}`
-        : DIRECTIONS[item.direction],
-    ),
+  render: (item) => <Path item={item} />,
 }
 
 export const delayColumn: Column<DeliveryItem> = {
@@ -169,7 +177,7 @@ export function ScoreRuler({ score, limits }: { score: number; limits: { value: 
           <span key={limit.label} className="absolute top-0 h-2 w-px bg-soft" style={{ left: `${at(limit.value)}%` }} />
         ))}
         <span
-          className="absolute -top-0.5 size-3 -translate-x-1/2 rounded-full border-2 border-black bg-white"
+          className="absolute -top-0.5 size-3 -translate-x-1/2 rounded-full border-2 border-ground bg-bright"
           style={{ left: `${here}%` }}
         />
       </div>

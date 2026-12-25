@@ -1,12 +1,15 @@
+import { Plus } from 'lucide-react'
 import { encode } from 'uqr'
 import { useMemo, useState, type SubmitEvent } from 'react'
 import type { AuditItem, SourceStatus, TokenItem, UserItem } from '@shared/types.ts'
 import type { SettingsOverview } from '@shared/views.ts'
 import { LANGUAGE_OPTIONS, LanguageSelect } from '../../app/language.tsx'
 import { useSession } from '../../app/session.tsx'
+import { ThemeSelect } from '../../app/theme.tsx'
 import { send, useSend } from '../../lib/api.ts'
 import { ago, ahead, bytes, count, date, span, stamp, time } from '../../lib/format.ts'
 import { say, t } from '../../lib/i18n.ts'
+import { useGo } from '../../lib/search.ts'
 import { Button, CopyButton, Field, Input, SecretInput, Select } from '../../ui/controls.tsx'
 import { cx } from '../../ui/cx.ts'
 import { Empty } from '../../ui/layout.tsx'
@@ -180,6 +183,7 @@ const GROUPS: Record<SourceStatus['group'], string> = {
 }
 
 export function SourcesPanel({ data }: { data: SettingsOverview }) {
+  const go = useGo()
   const run = useSend((id: string) => send<SourceStatus>('POST', `sources/${id}/run`), ['settings', 'badges'])
   const start = (id: string) =>
     run.mutate(id, {
@@ -187,14 +191,24 @@ export function SourcesPanel({ data }: { data: SettingsOverview }) {
         status.ok ? notify(t`Abgerufen`, say(status.note ?? undefined)) : complain(new Error(say(status.lastError ?? t`Keine Antwort`))),
       onError: complain,
     })
-  const groups = (Object.keys(GROUPS) as SourceStatus['group'][]).filter((group) => data.sources.some((source) => source.group === group))
+  const groups = (Object.keys(GROUPS) as SourceStatus['group'][]).filter(
+    (group) => group === 'sending' || data.sources.some((source) => source.group === group),
+  )
   return (
     <section>
       <h2 className="text-lg font-medium">{t`Datenquellen`}</h2>
       <p className="mt-1 max-w-prose text-soft">{t`Nach einem Fehler wartet Relais länger bis zum nächsten Versuch. Lehnt dein Mailserver oder Rspamd die Anmeldung ab, macht Relais 15 Minuten Pause, damit Fail2ban den Server nicht sperrt.`}</p>
       {groups.map((group) => (
         <div key={group} className="mt-8">
-          <h3 className="mb-2 font-medium">{GROUPS[group]}</h3>
+          <div className="mb-2 flex min-h-8 items-center justify-between gap-4">
+            <h3 className="font-medium">{GROUPS[group]}</h3>
+            {group === 'sending' && (
+              <Button icon={<Plus size={14} />} onClick={() => go('/versand', { view: 'add' })}>{t`Dienst verbinden`}</Button>
+            )}
+          </div>
+          {group === 'sending' && !data.sources.some((source) => source.group === group) && (
+            <p className="max-w-prose text-soft">{t`Senden deine Anwendungen direkt über Amazon SES, Brevo, Scaleway TEM oder einen anderen Dienst, verbinde ihn als weitere Datenquelle. Dann siehst du auch die Nachrichten, die nie über deinen Mailserver liefen.`}</p>
+          )}
           <Table
             fixed
             dense
@@ -420,7 +434,7 @@ export function AccessPanel({ data }: { data: SettingsOverview }) {
       </Dialog>
       <Dialog open={token !== null} onClose={() => setToken(null)} title={t`Dein neues Token`}>
         <p className="mb-4 text-soft">{t`Kopiere es jetzt. Relais zeigt es nur dieses eine Mal.`}</p>
-        <div className="flex items-start gap-2 rounded-md border border-line bg-black py-2 pr-2 pl-3">
+        <div className="flex items-start gap-2 rounded-md border border-line bg-ground py-2 pr-2 pl-3">
           <code className="min-w-0 flex-1 py-1 font-mono text-xs leading-5 break-all">{token}</code>
           <CopyButton text={token ?? ''} />
         </div>
@@ -560,6 +574,11 @@ export function AccountPanel() {
           <h3 className="font-medium">{t`Sprache`}</h3>
           <p className="text-soft">{t`Gilt für dein Konto auf allen Geräten.`}</p>
           <LanguageSelect own className="mt-2 h-9 w-56 justify-self-start" />
+        </div>
+        <div className="grid gap-2">
+          <h3 className="font-medium">{t`Darstellung`}</h3>
+          <p className="text-soft">{t`Gilt für diesen Browser.`}</p>
+          <ThemeSelect labels className="mt-2" />
         </div>
         <form
           className="grid gap-4"

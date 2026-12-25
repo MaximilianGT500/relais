@@ -1,6 +1,6 @@
 import { toZoneText, type PlannedSet } from '../../../shared/records.ts'
 import { DnsHttp, asciiName, matters, type DnsClient, type ZoneRef } from '../client.ts'
-import { absoluteValue, labelOf, nameOf, zoneSet } from './rrsets.ts'
+import { absoluteValue, labelOf, nameOf, pathLabel, zoneSet } from './rrsets.ts'
 
 interface GandiSet {
   rrset_name: string
@@ -62,7 +62,7 @@ export class GandiClient extends DnsHttp implements DnsClient {
   async apply(zone: ZoneRef, changes: PlannedSet[]) {
     const ordered = [...changes.filter((change) => change.after.length === 0), ...changes.filter((change) => change.after.length > 0)]
     for (const change of ordered) {
-      const url = `${this.#base}/domains/${zone.id}/records/${encodeURIComponent(labelOf(change.name, zone.name))}/${change.type}`
+      const url = `${this.#base}/domains/${zone.id}/records/${pathLabel(labelOf(change.name, zone.name))}/${change.type}`
       if (change.after.length === 0) await this.call(url, { method: 'DELETE', headers: this.#headers })
       else
         await this.call(url, {

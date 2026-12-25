@@ -129,25 +129,37 @@ Whether a message really arrived after it was handed over to SES, Relais only le
 - **Amazon SNS directly to Relais** if Relais can be reached over HTTPS from the internet. Relais shows you the address on the page of the service and confirms the subscription itself. It checks every message against Amazon’s signature.
 - **An SQS queue** if Relais is behind a firewall.
 
+### Through the mail server or directly
+
+To Relais, a sending service is a data source of its own. Once it is connected, you see everything it sends:
+
+- **Mailcow through Scaleway TEM:** Your mail server hands the message over to the service. Relais merges both reports into one, from the sender to the reply of the destination server.
+- **Scaleway TEM, directly:** Your application sends the message to the service itself, through the API or SMTP. Your mail server knows nothing about it, Relais only knows it from the service.
+
+Both appear separately in the chart on the overview, and under **Messages** you pick them in the sending route filter.
+
+If your applications at Scaleway send through a different project than your mail server, set **Fetch messages from** to all projects when connecting. The API key then needs the right `TransactionalEmailFullAccess` in each of them.
+
 ## DNS providers
 
 Connect the provider that holds your zones under **Settings › DNS providers** or directly on the page **Domains**. Which permissions the token needs is described there step by step.
 
-| Provider        | What you enter                                    | Note                                                          |
-| --------------- | ------------------------------------------------- | ------------------------------------------------------------- |
-| Amazon Route 53 | Access key and secret key                         | Can be the same user as for SES                               |
-| Cloudflare      | API token                                         | Not the global key                                            |
-| deSEC           | Token                                             |                                                               |
-| DigitalOcean    | API token                                         |                                                               |
-| Gandi           | Personal access token                             |                                                               |
-| Hetzner         | API token                                         | DNS in the Hetzner Console, not the old DNS Console           |
-| INWX            | User name and password                            | Best a sub-user only for nameservers                          |
-| IONOS           | API key                                           | Domains and web hosting, not IONOS Cloud                      |
-| netcup          | API key                                           | CloudDNS. For other domains there is the older CCP interface. |
-| OVHcloud        | Application key, application secret, consumer key |                                                               |
-| Porkbun         | API key and secret key                            | “API Access” has to be on for each domain                     |
-| PowerDNS        | Address and key of the API                        | Your own name server                                          |
-| United Domains  | API key                                           |                                                               |
+| Provider        | What you enter                                    | Note                                                                                                      |
+| --------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Amazon Route 53 | Access key and secret key                         | Can be the same user as for SES                                                                           |
+| Cloudflare      | API token                                         | Not the global key                                                                                        |
+| deSEC           | Token                                             |                                                                                                           |
+| DigitalOcean    | API token                                         |                                                                                                           |
+| Gandi           | Personal access token                             |                                                                                                           |
+| Hetzner         | API token                                         | DNS in the Hetzner Console. Tokens from the former DNS Console no longer work                             |
+| INWX            | User name and password                            | Best a sub-user only for nameservers                                                                      |
+| IONOS           | API key                                           | Domains and web hosting, not IONOS Cloud                                                                  |
+| netcup          | API key                                           | CloudDNS. For other domains there is the older CCP interface.                                             |
+| OVHcloud        | Application key, application secret, consumer key |                                                                                                           |
+| Porkbun         | API key and secret key                            | “API Access” has to be on for each domain                                                                 |
+| PowerDNS        | Address and key of the API                        | Your own name server                                                                                      |
+| Technitium      | Address of the web interface and API token        | Your own name server. The user of the token needs the rights “View”, “Modify” and “Delete” for each zone. |
+| United Domains  | API key                                           |                                                                                                           |
 
 If a domain is hosted elsewhere, Relais still checks it and shows you the records to copy.
 

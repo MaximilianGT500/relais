@@ -6,7 +6,7 @@
 - [Sichern und wiederherstellen](#sichern-und-wiederherstellen)
 - [Auf einen anderen Server umziehen](#auf-einen-anderen-server-umziehen)
 - [Passwort vergessen](#passwort-vergessen)
-- [Sprache](#sprache)
+- [Sprache und Darstellung](#sprache-und-darstellung)
 - [Was Relais speichert und wie lange](#was-relais-speichert-und-wie-lange)
 - [Prometheus und API](#prometheus-und-api)
 - [Protokoll](#protokoll)
@@ -135,11 +135,13 @@ Relais setzt ein neues Passwort und zeigt es an. Dabei beendet es alle Sitzungen
 docker compose exec relais relais password emi
 ```
 
-## Sprache
+## Sprache und Darstellung
 
 Jeder Zugang wählt seine Sprache unter **Einstellungen › Mein Konto**. Die Sprache von Alarmen, Tagesbericht und E-Mails stellst du unter **Einstellungen › Benachrichtigungen** ein. Protokoll und Kommandozeile folgen `RELAIS_LANGUAGE` aus der [`.env`](env.md).
 
 Den ganzen Tag über zählt Relais nach deiner Zeitzone. Auch die steht in der `.env`, als `TZ`.
+
+Dunkel, hell oder wie dein Gerät: Das schaltest du im Menü unten links um. Es gilt für den Browser, in dem du es einstellst.
 
 ## Was Relais speichert und wie lange
 

@@ -7,7 +7,7 @@ import { t } from '../lib/i18n.ts'
 import { Button } from './controls.tsx'
 import { cx } from './cx.ts'
 
-const BACKDROP = 'fixed inset-0 z-40 bg-black/70 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0'
+const BACKDROP = 'fixed inset-0 z-40 bg-veil transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0'
 
 export function Drawer({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
   const body = useRef<HTMLDivElement>(null)
@@ -18,7 +18,7 @@ export function Drawer({ open, onClose, title, children }: { open: boolean; onCl
         <BaseDialog.Popup
           initialFocus={body}
           data-sheet="drawer"
-          className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[760px] flex-col border-l border-edge bg-black outline-hidden transition-transform duration-250 ease-out data-ending-style:translate-x-full data-starting-style:translate-x-full"
+          className="fixed inset-y-0 right-0 z-50 flex w-full max-w-[760px] flex-col border-l border-edge bg-ground outline-hidden transition-transform duration-250 ease-out data-ending-style:translate-x-full data-starting-style:translate-x-full"
         >
           <div className="flex h-14 shrink-0 items-center gap-4 border-b border-line px-5 sm:px-8">
             <BaseDialog.Title className="mr-auto text-sm font-medium text-soft">{title}</BaseDialog.Title>
@@ -137,7 +137,7 @@ function ToastList() {
       key={toast.id}
       toast={toast}
       swipeDirection={['right', 'down']}
-      className="absolute right-0 bottom-0 z-[calc(1000-var(--toast-index))] w-full rounded-lg border border-edge bg-sheet shadow-2xl shadow-black transition-[transform,opacity] duration-300 ease-out [transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-offset-y)*-1+var(--toast-index)*-10px+var(--toast-swipe-movement-y)))] data-ending-style:opacity-0 data-limited:opacity-0 data-starting-style:[transform:translateY(120%)]"
+      className="absolute right-0 bottom-0 z-[calc(1000-var(--toast-index))] w-full rounded-lg border border-edge bg-sheet shadow-2xl shadow-shade transition-[transform,opacity] duration-300 ease-out [transform:translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-offset-y)*-1+var(--toast-index)*-10px+var(--toast-swipe-movement-y)))] data-ending-style:opacity-0 data-limited:opacity-0 data-starting-style:[transform:translateY(120%)]"
     >
       <BaseToast.Content className="flex items-start gap-3 p-4">
         <div className="min-w-0 flex-1">

@@ -40,16 +40,16 @@ Relais zeigt dir für jede Nachricht deines Mailservers, ob sie angekommen ist, 
 - **Zustellung:** Jede Nachricht mit Empfänger, Verlauf und Antwort des Zielservers, in Echtzeit. Dazu die Warteschlange und die Zustellrate je Anbieter.
 - **Bounces:** 24 Ursachen in verständlichen Worten, vom vollen Postfach bis zum schlechten Ruf der Server-IP.
 - **Empfänger:** Eine Adresse nachschlagen und sehen, was ankam, was scheiterte und auf welcher Sperrliste sie steht.
-- **Versanddienste:** Kontingent, Ruf, Domains, Sperrliste und jedes Ergebnis von Amazon SES, Brevo, MailerSend, Mailgun, Mailjet, Postmark, Resend, Scaleway TEM, SendGrid, SMTP2GO und SparkPost.
+- **Versanddienste:** Kontingent, Ruf, Domains, Sperrliste und jedes Ergebnis von Amazon SES, Brevo, MailerSend, Mailgun, Mailjet, Postmark, Resend, Scaleway TEM, SendGrid, SMTP2GO und SparkPost, auch für Nachrichten, die nie über deinen Mailserver liefen.
 - **Versandwege:** Je Domain oder Postfach festlegen, ob der eigene Server, einer dieser Dienste oder ein anderer Server mit STARTTLS verschickt.
-- **DNS:** Soll und Ist für MX, SPF, DKIM, DMARC, MTA-STS, DANE und mehr. Änderungen gehen direkt an Amazon Route 53, Cloudflare, deSEC, DigitalOcean, Gandi, Hetzner, INWX, IONOS, netcup, OVHcloud, Porkbun, PowerDNS oder United Domains.
+- **DNS:** Soll und Ist für MX, SPF, DKIM, DMARC, MTA-STS, DANE und mehr. Änderungen gehen direkt an Amazon Route 53, Cloudflare, deSEC, DigitalOcean, Gandi, Hetzner, INWX, IONOS, netcup, OVHcloud, Porkbun, PowerDNS, Technitium oder United Domains.
 - **Postfächer und Aliasse:** Anlegen, bearbeiten und löschen, mit Passwort, Speicher und Versandweg.
 - **Spam:** Bewertung und Regeln von Rspamd zu jeder Nachricht, bei Mailcow auch die Quarantäne zum Freigeben.
 - **Server:** Ports, Zertifikate, zwölf Blocklisten, DMARC- und TLS-Berichte, auf Wunsch eine Testnachricht in festen Abständen. Bei Mailcow auch Container und Speicherplatz.
 - **Alarme:** 24 Regeln, gemeldet über Discord, Telegram, ntfy, Slack, E-Mail oder deinen eigenen Webhook, dazu ein Tagesbericht.
 - **Zugänge:** Rollen zum Lesen und Verwalten, Zwei-Faktor-Schutz, Änderungsverlauf, Messwerte für Prometheus.
 
-Die Oberfläche spricht Deutsch, Englisch, Französisch, Spanisch, Italienisch und Niederländisch. Gespeichert wird in SQLite oder PostgreSQL.
+Die Oberfläche spricht Deutsch, Englisch, Französisch, Spanisch, Italienisch und Niederländisch, in Dunkel oder Hell. Gespeichert wird in SQLite oder PostgreSQL.
 
 ## Installation
 

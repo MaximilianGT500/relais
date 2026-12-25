@@ -12,6 +12,7 @@ import { OvhClient } from './ovh.ts'
 import { PorkbunClient } from './porkbun.ts'
 import { PowerDnsClient } from './powerdns.ts'
 import { Route53Client } from './route53.ts'
+import { TechnitiumClient } from './technitium.ts'
 
 export type DnsConfig = Record<string, string>
 type Factory = (config: DnsConfig, endpoint?: string) => DnsClient
@@ -31,6 +32,7 @@ const FACTORIES: Record<DnsProviderId, Factory> = {
   ovh: ({ app = '', secret = '', consumer = '', region = '' }, endpoint) => new OvhClient(app, secret, consumer, region || 'eu', endpoint),
   porkbun: ({ key = '', secret = '' }, endpoint) => new PorkbunClient(key, secret, endpoint),
   powerdns: ({ url = '', key = '', server = '' }) => new PowerDnsClient(url, key, server || 'localhost'),
+  technitium: ({ url = '', token = '' }) => new TechnitiumClient(url, token),
 }
 
 export const openDnsClient = (provider: DnsProviderId, config: DnsConfig, endpoint?: string): DnsClient =>

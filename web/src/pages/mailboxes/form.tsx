@@ -411,7 +411,7 @@ export function MailboxForm({
         )}
       </Group>
 
-      <footer className="sticky -bottom-16 -mx-5 -mb-16 flex flex-wrap items-center gap-2 border-t border-line bg-black px-5 py-4 sm:-mx-8 sm:px-8">
+      <footer className="sticky -bottom-16 -mx-5 -mb-16 flex flex-wrap items-center gap-2 border-t border-line bg-ground px-5 py-4 sm:-mx-8 sm:px-8">
         {box && (
           <span className="mr-auto">
             <Confirm

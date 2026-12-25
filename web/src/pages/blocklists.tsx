@@ -144,7 +144,7 @@ function Content({ data }: { data: BlocklistOverview }) {
                     href={hit.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="ml-auto inline-flex items-center gap-1.5 text-sm underline underline-offset-4 hover:text-white"
+                    className="ml-auto inline-flex items-center gap-1.5 text-sm underline underline-offset-4 hover:text-bright"
                   >
                     {t`Eintrag prüfen und austragen`}
                     <ExternalLink size={13} />

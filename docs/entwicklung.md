@@ -104,11 +104,11 @@ Im Repository der Website gehört der Inhalt von `demo/dist` nach `public/relais
 
 ## Neue Version veröffentlichen
 
-1. Setz die Version mit `npm version 2.1.0 --no-git-tag-version`.
-2. Schreib den Eintrag oben in den [Changelog](../CHANGELOG.md), mit der Überschrift `## 2.1.0 (JJJJ-MM-TT)`.
+1. Setz die Version mit `npm version 2.2.0 --no-git-tag-version`.
+2. Schreib den Eintrag oben in den [Changelog](../CHANGELOG.md), mit der Überschrift `## 2.2.0 (JJJJ-MM-TT)`.
 3. Bring beides auf `main`.
 
-Den Rest erledigt GitHub. Der Workflow **Docker-Image** baut das Image für `amd64` und `arm64`, startet es zur Probe und legt es als `latest`, `2.1.0`, `2.1` und `2` in die Registry. Danach entsteht das Release mit dem Text aus dem Changelog. Ohne neue Versionsnummer bekommt nur `latest` den neuen Stand.
+Den Rest erledigt GitHub. Der Workflow **Docker-Image** baut das Image für `amd64` und `arm64`, startet es zur Probe und legt es als `latest`, `2.2.0`, `2.2` und `2` in die Registry. Danach entsteht das Release mit dem Text aus dem Changelog. Ohne neue Versionsnummer bekommt nur `latest` den neuen Stand.
 
 ## Das Repository einrichten
 

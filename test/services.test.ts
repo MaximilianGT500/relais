@@ -314,6 +314,69 @@ test('eine Nachricht vom Mailserver über Brevo und die Meldung von Brevo werden
   }
 })
 
+test('Scaleway TEM: Nachrichten über den Mailserver und direkt aus einer Anwendung stehen nebeneinander', async (t) => {
+  const mails = ((scalewayRoutes[`GET /transactional-email/v1alpha1/regions/fr-par/emails`] as { emails: object[] }).emails ?? []).slice(
+    0,
+    1,
+  )
+  const direct = { ...mails[0], id: '11111111-0000-4000-8000-000000000009', message_id: '<app@example.com>', mail_from: 'shop@example.com' }
+  const bare = {
+    ...direct,
+    id: '11111111-0000-4000-8000-000000000010',
+    message_id: '<neu@example.com>',
+    status: 'new',
+    last_tries: null,
+    flags: null,
+  }
+  const fake = await fakeService({
+    ...scalewayRoutes,
+    'GET /transactional-email/v1alpha1/regions/fr-par/emails': {
+      emails: [...mails, { ...direct, mail_rcpt: 'lea@gmail.com' }, { ...bare, mail_rcpt: 'emily@gmail.com' }],
+    },
+  })
+  t.after(fake.close)
+  const relais = await openRelais()
+  t.after(() => relais.close())
+  const admin = new Browser(relais)
+  await admin.ask('POST', '/api/setup', { code: relais.setupCode, name: 'Emi', password: PASSWORD })
+  const say = (program: string, message: string, seconds: number) => ({ time: at(seconds), program, priority: 'info', message })
+  await relais.ctx.postfix.ingest([
+    say('postfix/submission/smtpd', '4XyZ1234567890b: client=unknown[203.0.113.9], sasl_method=PLAIN, sasl_username=emi@example.com', 0),
+    say('postfix/cleanup', '4XyZ1234567890b: message-id=<eigene-kennung@example.com>', 0),
+    say('postfix/qmgr', '4XyZ1234567890b: from=<emi@example.com>, size=900, nrcpt=1 (queue active)', 0),
+    say(
+      'postfix/smtp',
+      '4XyZ1234567890b: to=<mia@gmail.com>, relay=smtp.tem.scaleway.com[51.159.99.81]:587, delay=0.4, delays=0.1/0/0.2/0.1, dsn=2.0.0, status=sent (250 2.0.0 OK)',
+      1,
+    ),
+    say('postfix/qmgr', '4XyZ1234567890b: removed', 1),
+  ])
+  const badges = async () => (await admin.ask('GET', '/api/badges')).body
+  assert.deepEqual((await badges()).unconnected, ['scaleway'])
+
+  const config = { projectId: 'p1', secretKey: 'geheim', scope: 'all' }
+  const id = await relais.ctx.services.save(null, { type: 'scaleway', name: '', enabled: true, config }, fake.url)
+  assert.equal((await relais.ctx.scheduler.trigger(`sending.${id}.events`))?.lastError, null)
+  assert.deepEqual((await badges()).unconnected, [])
+  const asked = fake.calls.filter((call) => call.path.endsWith('/emails'))
+  assert.ok(asked.length > 0 && asked.every((call) => call.query.project_id === undefined))
+
+  const list = async (via: string) =>
+    ((await admin.ask('GET', `/api/deliveries?range=24h&via=${via}`)).body.items as { rcpt: string }[]).map((item) => item.rcpt).toSorted()
+  assert.deepEqual(await list('scaleway'), ['emily@gmail.com', 'lea@gmail.com', 'mia@gmail.com'])
+  assert.deepEqual(await list('scaleway.app'), ['emily@gmail.com', 'lea@gmail.com'])
+  assert.deepEqual(await list('scaleway.server'), ['mia@gmail.com'])
+  assert.deepEqual(await list('direct'), [])
+
+  const view = (await admin.ask('GET', `/api/sending/${id}?range=24h`)).body as unknown as SendingDetail
+  assert.deepEqual({ ...view.passages }, { app: 2, server: 1 })
+  const { flow } = (await admin.ask('GET', '/api/overview?range=24h')).body as { flow: { from: string; to: string; value: number }[] }
+  assert.deepEqual(flow.map((link) => `${link.from} ${link.to} ${link.value}`).toSorted(), [
+    'scaleway.app delivered 2',
+    'scaleway.server delivered 1',
+  ])
+})
+
 test('ein falscher Schlüssel wird gar nicht erst gespeichert', async (t) => {
   const fake = await fakeService({ 'GET /account': new Response('{"message":"Key not found","code":"unauthorized"}', { status: 401 }) })
   t.after(fake.close)

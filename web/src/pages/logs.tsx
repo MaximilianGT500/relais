@@ -35,7 +35,7 @@ function Highlight({ text, find }: { text: string; find: string }) {
   return (
     <>
       {text.slice(0, at)}
-      <mark className="rounded-[2px] bg-white text-black">{text.slice(at, at + find.length)}</mark>
+      <mark className="rounded-[2px] bg-bright text-ground">{text.slice(at, at + find.length)}</mark>
       <Highlight text={text.slice(at + find.length)} find={find} />
     </>
   )
@@ -107,7 +107,9 @@ export function Logs() {
               return (
                 <li key={line.id}>
                   {fresh && (
-                    <div className={cx('sticky top-0 z-10 bg-black pb-2 font-sans text-sm font-medium max-lg:top-14', index > 0 && 'pt-6')}>
+                    <div
+                      className={cx('sticky top-0 z-10 bg-ground pb-2 font-sans text-sm font-medium max-lg:top-14', index > 0 && 'pt-6')}
+                    >
                       {day}
                     </div>
                   )}

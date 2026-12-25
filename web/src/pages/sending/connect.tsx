@@ -5,6 +5,7 @@ import type { ServiceItem } from '@shared/types.ts'
 import { send, useSend } from '../../lib/api.ts'
 import { say, speech, t } from '../../lib/i18n.ts'
 import { useGo } from '../../lib/search.ts'
+import { useBadges } from '../../lib/ways.ts'
 import { Button, Field, Input, SecretInput, Select } from '../../ui/controls.tsx'
 import { Confirm, Dialog, complain, notify } from '../../ui/overlay.tsx'
 import { Steps } from '../settings/form.tsx'
@@ -25,9 +26,9 @@ const startOf = (type: ServiceType, item: ServiceItem | null) =>
     }),
   )
 
-function ServiceForm({ item, onClose }: { item: ServiceItem | null; onClose: () => void }) {
+function ServiceForm({ item, first, onClose }: { item: ServiceItem | null; first: ServiceType; onClose: () => void }) {
   const go = useGo()
-  const [type, setType] = useState<ServiceType>(item?.type ?? 'ses')
+  const [type, setType] = useState<ServiceType>(item?.type ?? first)
   const [name, setName] = useState(item?.name ?? '')
   const [enabled, setEnabled] = useState(item?.enabled ?? true)
   const [config, setConfig] = useState<Record<string, string>>(() => startOf(type, item))
@@ -156,13 +157,14 @@ function ServiceForm({ item, onClose }: { item: ServiceItem | null; onClose: () 
 }
 
 export function ServiceDialog({ target, onClose }: { target: ServiceItem | 'new' | null; onClose: () => void }) {
+  const first = useBadges().data?.unconnected[0] ?? 'ses'
   return (
     <Dialog
       open={target !== null}
       onClose={onClose}
       title={target === 'new' ? t`Versanddienst verbinden` : target ? t`${target.name} bearbeiten` : ''}
     >
-      {target && <ServiceForm item={target === 'new' ? null : target} onClose={onClose} />}
+      {target && <ServiceForm item={target === 'new' ? null : target} first={first} onClose={onClose} />}
     </Dialog>
   )
 }

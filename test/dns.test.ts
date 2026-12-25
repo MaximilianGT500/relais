@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { generateKeyPairSync } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
+import { Hono } from 'hono'
 import { DNS_PROVIDERS, detectHoster, type DnsProviderId } from '../shared/dns.ts'
 import {
   canonical,
@@ -105,7 +106,7 @@ async function open(t: TestContext, provider: DnsProviderId, seeds: Parameters<Z
   t.after(close)
   const endpoint = `${url}${fake.path}`
   const connect = (config: Record<string, string>) => {
-    const client = openDnsClient(provider, provider === 'powerdns' ? { ...config, url } : config, endpoint)
+    const client = openDnsClient(provider, provider === 'powerdns' || provider === 'technitium' ? { ...config, url } : config, endpoint)
     t.after(() => client.close?.())
     return client
   }
@@ -177,3 +178,65 @@ for (const provider of Object.keys(FAKES) as DnsProviderId[]) {
     assert.equal(planEdits(after, edits, null).filter((change) => change.before.join() !== change.after.join()).length, 0)
   })
 }
+
+test('Hetzner lässt sekundäre Zonen aus, dort kommen die Einträge vom eigenen Nameserver', async (t) => {
+  const app = new Hono()
+  app.get('/zones', (c) =>
+    c.json({
+      zones: [
+        { id: 1, name: 'example.com', mode: 'primary', ttl: 3600 },
+        { id: 2, name: 'example.net', mode: 'secondary', ttl: 3600 },
+      ],
+      meta: { pagination: { next_page: null } },
+    }),
+  )
+  const { url, close } = await serveFake(app)
+  t.after(close)
+  const zones = await openDnsClient('hetzner', { token: 'x' }, url).zones([])
+  assert.deepEqual(
+    zones.map((zone) => zone.name),
+    ['example.com'],
+  )
+})
+
+test('Technitium behält Kommentare und findet anders geteilte Texte', async (t) => {
+  const calls: Record<string, string>[] = []
+  const parts = ['v=spf1 mx', ' -all']
+  const app = new Hono()
+  app.post('/api/zones/records/:action', async (c) => {
+    const form = Object.fromEntries(new URLSearchParams(await c.req.text()))
+    if (c.req.param('action') !== 'get') {
+      calls.push({ action: c.req.param('action'), ...form })
+      return c.json({ status: 'ok', response: {} })
+    }
+    const base64 = parts.map((part) => Buffer.from(part).toString('base64'))
+    return c.json({
+      status: 'ok',
+      response: {
+        records: [
+          {
+            disabled: false,
+            name: 'example.com',
+            type: 'TXT',
+            ttl: 600,
+            comments: 'von Lea',
+            rData: { text: parts.join('\n'), splitText: true, characterStrings: parts, characterStringsBase64: base64 },
+          },
+        ],
+      },
+    })
+  })
+  const { url, close } = await serveFake(app)
+  t.after(close)
+  const client = openDnsClient('technitium', { url: `${url}/`, token: 'x' })
+  const zone = { id: 'example.com', name: 'example.com', nameservers: [] }
+  const sets = await client.sets(zone)
+  assert.deepEqual(sets[0]!.values, ['v=spf1 mx -all'])
+  await client.apply(zone, planEdits(sets, [{ type: 'TXT', name: 'example.com', remove: { prefix: 'v=spf1' }, add: ['v=spf1 mx ~all'] }]))
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0]!.action, 'update')
+  assert.equal(calls[0]!.comments, 'von Lea')
+  assert.equal(calls[0]!.ttl, '600')
+  assert.equal(calls[0]!.characterStringsBase64, parts.map((part) => Buffer.from(part).toString('base64')).join(','))
+  assert.equal(Buffer.from(calls[0]!.newCharacterStringsBase64!, 'base64').toString(), 'v=spf1 mx ~all')
+})

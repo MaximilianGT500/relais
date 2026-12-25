@@ -16,6 +16,7 @@ export type DnsProviderId =
   | 'porkbun'
   | 'united_domains'
   | 'powerdns'
+  | 'technitium'
 
 export interface DnsField {
   key: string
@@ -75,7 +76,7 @@ export const DNS_PROVIDERS: Record<DnsProviderId, DnsProviderInfo> = {
     steps: [
       m`Öffne in der Hetzner Console das Projekt, in dem deine DNS-Zonen liegen.`,
       m`Erstelle unter „Sicherheit“, „API-Tokens“ einen Token mit den Rechten „Lesen & Schreiben“.`,
-      m`Zonen aus der alten DNS Console musst du vorher in die Hetzner Console umziehen.`,
+      m`Ein Token aus der früheren DNS Console funktioniert hier nicht, sie ist seit Mai 2026 abgeschaltet.`,
     ],
     url: 'https://console.hetzner.com/',
     minTtl: 60,
@@ -209,6 +210,19 @@ export const DNS_PROVIDERS: Record<DnsProviderId, DnsProviderInfo> = {
     steps: [
       m`Schalte in der pdns.conf „api=yes“ und „webserver=yes“ ein und setze „api-key“.`,
       m`Erlaube die Adresse von Relais mit „webserver-allow-from“.`,
+    ],
+    url: null,
+    minTtl: 0,
+  },
+  technitium: {
+    ...base,
+    title: 'Technitium',
+    note: m`Eigener Nameserver`,
+    fields: [field('url', m`Adresse der Weboberfläche`, { placeholder: 'http://ns1.example.com:5380' }), secret('token', m`API-Token`)],
+    steps: [
+      m`Lege in Technitium unter „Administration“ am besten einen eigenen Benutzer für Relais an.`,
+      m`Gib ihm bei jeder Zone unter „Permissions“ die Rechte „View“, „Modify“ und „Delete“.`,
+      m`Erstelle unter „Administration“, „Sessions“ mit „Create Token“ einen Token für diesen Benutzer.`,
     ],
     url: null,
     minTtl: 0,

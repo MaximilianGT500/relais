@@ -101,7 +101,7 @@ export function Meter({ share, limit = 0.8, critical = 0.95, label }: { share: n
       aria-valuemax={100}
       aria-valuenow={Math.round(share * 100)}
       className="h-1.5 w-full overflow-hidden rounded-full"
-      style={{ background: `color-mix(in srgb, ${tone} 20%, #000)` }}
+      style={{ background: `color-mix(in srgb, ${tone} 20%, ${TONES.ground})` }}
     >
       <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(1, share * 100))}%`, background: tone }} />
     </div>
@@ -164,7 +164,7 @@ export function UptimeStrip({
           key={index}
           onPointerEnter={() => setActive(index)}
           className={cx('h-full min-w-0 flex-1 rounded-[1px]', active === index && 'brightness-150')}
-          style={{ background: entry === null ? '#1f1f1f' : entry.ok ? TONES.open : TONES.fail }}
+          style={{ background: entry === null ? TONES.grid : entry.ok ? TONES.open : TONES.fail }}
         />
       ))}
       {active !== null && (
@@ -232,7 +232,7 @@ export function Histogram({
             const y = top + plotHeight - (tick / peak) * plotHeight
             return (
               <g key={tick}>
-                <line x1={left} x2={width} y1={y} y2={y} stroke={tick === 0 ? '#363636' : TONES.grid} shapeRendering="crispEdges" />
+                <line x1={left} x2={width} y1={y} y2={y} stroke={tick === 0 ? TONES.base : TONES.grid} shapeRendering="crispEdges" />
                 <text x={left - 10} y={y + 4} textAnchor="end" fontSize="12" fill={TONES.axis} className="num">
                   {count(tick)}
                 </text>
@@ -333,8 +333,8 @@ export function HeatMap({ cells }: { cells: { day: number; hour: number; total: 
                   style={{
                     background:
                       value && value.total > 0
-                        ? `color-mix(in oklab, ${TONES.taken} ${Math.round(14 + 86 * Math.sqrt(share))}%, #000)`
-                        : '#111',
+                        ? `color-mix(in oklab, ${TONES.taken} ${Math.round(14 + 86 * Math.sqrt(share))}%, ${TONES.ground})`
+                        : TONES.blank,
                   }}
                 />
               )
@@ -356,7 +356,7 @@ export function HeatMap({ cells }: { cells: { day: number; hour: number; total: 
             ]
               .filter(Boolean)
               .join(', ')}`
-          : t`Je heller, desto mehr Nachrichten.`}
+          : t`Je kräftiger die Farbe, desto mehr Nachrichten.`}
       </p>
     </div>
   )

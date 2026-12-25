@@ -415,6 +415,7 @@ function gandi(store: ZoneStore): Hono {
   app.use(async (c, next) => {
     if (c.req.header('authorization') !== 'Bearer gandi-token')
       return c.json({ code: 401, message: 'Access was denied', object: 'HTTPUnauthorized' }, 401)
+    if (/%40/i.test(new URL(c.req.url).pathname)) return c.json({ code: 404, message: 'Unknown rrset', object: 'HTTPNotFound' }, 404)
     await next()
   })
   app.get('/domains', (c) => c.json(store.zones.map((zone) => ({ fqdn: zone.name }))))
@@ -496,7 +497,9 @@ function ovh(store: ZoneStore): Hono {
   app.post('/domain/zone/:zone/record', async (c) => {
     const input = (await c.req.json()) as { fieldType: string; subDomain: string; target: string; ttl: number }
     const zone = zoneFor(c)
-    addRecord(store, zone, full(input.subDomain, zone), input.fieldType, strictText(input.fieldType, input.target), input.ttl)
+    if (input.fieldType === 'TXT' && /^"/.test(input.target) && input.target.length > 257) return c.json({ message: 'Invalid TXT' }, 400)
+    const value = input.fieldType === 'TXT' ? readTxt(input.target) : strictText(input.fieldType, input.target)
+    addRecord(store, zone, full(input.subDomain, zone), input.fieldType, value, input.ttl)
     return c.json({})
   })
   app.put('/domain/zone/:zone/record/:id', async (c) => {
@@ -505,7 +508,9 @@ function ovh(store: ZoneStore): Hono {
     if (input.fieldType) return c.json({ message: 'Try to alter read-only properties: fieldType' }, 400)
     const record = zoneFor(c).records.find((entry) => entry.id === id)!
     if (native.get(id) === 'DKIM' && /^"/.test(input.target)) return c.json({ message: 'Invalid DKIM' }, 400)
-    Object.assign(record, { value: native.get(id) === 'DKIM' ? input.target : strictText(record.type, input.target), ttl: input.ttl })
+    if (record.type === 'TXT' && /^"/.test(input.target) && input.target.length > 257) return c.json({ message: 'Invalid TXT' }, 400)
+    const value = record.type === 'TXT' ? readTxt(input.target) : strictText(record.type, input.target)
+    Object.assign(record, { value, ttl: input.ttl })
     return c.body(null, 200)
   })
   app.delete('/domain/zone/:zone/record/:id', (c) => {
@@ -614,6 +619,143 @@ function powerdns(store: ZoneStore): Hono {
   return app
 }
 
+function technitium(store: ZoneStore): Hono {
+  const app = new Hono()
+  const pieces = new Map<string, string[]>()
+  const comments = new Map<string, string>()
+  const split = (text: string) => writeTxt(text).slice(1, -1).replaceAll('\\"', '"').split('" "')
+  const chunks = (record: StoredRecord) => pieces.get(record.id) ?? split(record.value)
+  const encode = (text: string) => Buffer.from(text).toString('base64')
+  const refuse = (c: Context, errorMessage: string) => c.json({ status: 'error', errorMessage, stackTrace: 'at DnsServerCore' })
+  const data = (record: StoredRecord): object => {
+    const [a = '', b = '', x = '', ...more] = record.value.split(' ')
+    switch (record.type) {
+      case 'TXT': {
+        const parts = chunks(record)
+        const splitText = parts.slice(0, -1).some((part) => Buffer.byteLength(part) !== 255)
+        return {
+          text: parts.join(splitText ? '\n' : ''),
+          splitText,
+          characterStrings: parts,
+          characterStringsBase64: parts.map(encode),
+        }
+      }
+      case 'MX':
+        return { preference: Number(a), exchange: b }
+      case 'SRV':
+        return { priority: Number(a), weight: Number(b), port: Number(x), target: more[0] }
+      case 'CAA':
+        return { flags: Number(a), tag: b, value: [x, ...more].join(' ').slice(1, -1) }
+      case 'CNAME':
+        return { cname: record.value }
+      case 'NS':
+        return { nameServer: record.value }
+      default:
+        return { ipAddress: record.value }
+    }
+  }
+  const need = (form: URLSearchParams, key: string) => {
+    const value = form.get(key)
+    if (value === null) throw new Error(`Parameter '${key}' missing.`)
+    return value
+  }
+  const read = (form: URLSearchParams, type: string, fresh = false): { value: string; parts: string[] | null } => {
+    const get = (key: string) => {
+      const next = fresh ? form.get(`new${key[0]!.toUpperCase()}${key.slice(1)}`) : null
+      return next ?? need(form, key)
+    }
+    const one = (value: string) => ({ value, parts: null })
+    switch (type) {
+      case 'TXT': {
+        const parts = get('characterStringsBase64')
+          .split(',')
+          .map((part) => Buffer.from(part, 'base64').toString())
+        if (parts.some((part) => Buffer.byteLength(part) > 255)) throw new Error('Character string too long.')
+        return { value: parts.join(''), parts }
+      }
+      case 'MX':
+        return one(`${Number(get('preference'))} ${get('exchange')}`)
+      case 'SRV':
+        return one(`${get('priority')} ${get('weight')} ${get('port')} ${get('target')}`)
+      case 'CAA':
+        return one(`${get('flags')} ${get('tag')} "${get('value')}"`)
+      case 'CNAME':
+        return one(get('cname'))
+      case 'NS':
+        return one(get('nameServer'))
+      default:
+        return one(get('ipAddress'))
+    }
+  }
+  app.use(async (c, next) => {
+    if (c.req.header('authorization') !== 'Bearer technitium-token')
+      return c.json({ status: 'invalid-token', errorMessage: 'Invalid token or session expired.' })
+    await next()
+  })
+  app.post('/api/zones/list', (c) =>
+    c.json({
+      status: 'ok',
+      response: {
+        zones: [
+          { name: 'localhost', type: 'Primary', internal: true, disabled: false },
+          { name: 'kopie.example', type: 'Secondary', internal: false, disabled: false },
+          ...store.zones.map((zone) => ({ name: zone.name, type: 'Primary', internal: false, disabled: false })),
+        ],
+      },
+    }),
+  )
+  app.post('/api/zones/records/:action', async (c) => {
+    const form = new URLSearchParams(await c.req.text())
+    const zone = store.zones.find((entry) => entry.name === need(form, 'zone'))
+    if (!zone) return refuse(c, 'No such zone was found')
+    const action = c.req.param('action')
+    if (action === 'get')
+      return c.json({
+        status: 'ok',
+        response: {
+          records: [
+            ...zone.records.map((record) => ({
+              disabled: false,
+              name: record.name,
+              type: record.type,
+              ttl: record.ttl,
+              rData: data(record),
+              ...(comments.has(record.id) ? { comments: comments.get(record.id) } : {}),
+            })),
+            { disabled: true, name: zone.name, type: 'A', ttl: 60, rData: { ipAddress: '192.0.2.250' } },
+            { disabled: false, name: zone.name, type: 'RRSIG', ttl: 60, rData: { typeCovered: 'A' } },
+          ],
+        },
+      })
+    const name = need(form, 'domain')
+    const type = need(form, 'type')
+    const matches = (record: StoredRecord) => {
+      if (record.name !== name || record.type !== type) return false
+      if (type === 'CNAME' && action === 'update') return true
+      const { value, parts } = read(form, type)
+      return record.value === value && (parts === null || parts.join('|') === chunks(record).join('|'))
+    }
+    if (action === 'add') {
+      const { value, parts } = read(form, type)
+      addRecord(store, zone, name, type, value, Number(need(form, 'ttl')))
+      if (parts) pieces.set(zone.records.at(-1)!.id, parts)
+      return c.json({ status: 'ok', response: {} })
+    }
+    const found = zone.records.find(matches)
+    if (!found) return refuse(c, `Cannot ${action} record: no such record exists.`)
+    if (action === 'delete') zone.records = zone.records.filter((record) => record !== found)
+    else {
+      const { value, parts } = read(form, type, true)
+      Object.assign(found, { value, ttl: Number(form.get('ttl') ?? 3600) })
+      if (parts) pieces.set(found.id, parts)
+      if (form.has('comments')) comments.set(found.id, form.get('comments')!)
+      else comments.delete(found.id)
+    }
+    return c.json({ status: 'ok', response: {} })
+  })
+  return app
+}
+
 function route53(store: ZoneStore): Hono {
   const app = new Hono()
   const xml = (c: Context, text: string, status: 200 | 400 | 403 = 200) =>
@@ -711,6 +853,7 @@ export const FAKES: Record<DnsProviderId, FakeProvider> = {
   },
   porkbun: { config: { key: 'pk1_x', secret: 'sk1_x' }, wrong: { key: 'pk1_x', secret: 'x' }, path: '', build: porkbun },
   powerdns: { config: { key: 'pdns' }, wrong: { key: 'x' }, path: '', build: powerdns },
+  technitium: { config: { token: 'technitium-token' }, wrong: { token: 'x' }, path: '', build: technitium },
 }
 
 export async function serveFake(app: Hono): Promise<{ url: string; close: () => void }> {

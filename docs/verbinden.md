@@ -129,25 +129,37 @@ Ob eine Nachricht nach der Übergabe an SES wirklich ankam, erfährt Relais nur 
 - **Amazon SNS direkt an Relais**, wenn Relais aus dem Internet über HTTPS erreichbar ist. Die Adresse zeigt dir Relais auf der Seite des Dienstes, das Abo bestätigt es selbst. Jede Nachricht prüft es anhand der Signatur von Amazon.
 - **Eine SQS-Warteschlange**, wenn Relais hinter einer Firewall steht.
 
+### Über den Mailserver oder direkt
+
+Ein Versanddienst ist für Relais eine eigene Datenquelle. Sobald er verbunden ist, siehst du alles, was er verschickt:
+
+- **Mailcow über Scaleway TEM:** Dein Mailserver übergibt die Nachricht an den Dienst. Relais führt beide Meldungen zu einer zusammen, vom Absender bis zur Antwort des Zielservers.
+- **Scaleway TEM, direkt:** Deine Anwendung schickt die Nachricht über die API oder SMTP selbst zum Dienst. Dein Mailserver weiß davon nichts, Relais kennt sie nur vom Dienst.
+
+Beides steht getrennt im Diagramm auf der Übersicht, und unter **Nachrichten** wählst du es beim Versandweg aus.
+
+Senden deine Anwendungen bei Scaleway über ein anderes Projekt als dein Mailserver, stellst du bei der Verbindung **Nachrichten holen aus** auf alle Projekte. Der API-Schlüssel braucht dann in jedem davon das Recht `TransactionalEmailFullAccess`.
+
 ## DNS-Anbieter
 
 Verbinde den Anbieter, bei dem deine Zonen liegen, unter **Einstellungen › DNS-Anbieter** oder direkt auf der Seite **Domains**. Welche Rechte der Token braucht, steht dort Schritt für Schritt.
 
-| Anbieter        | Was du eingibst                                      | Hinweis                                                            |
-| --------------- | ---------------------------------------------------- | ------------------------------------------------------------------ |
-| Amazon Route 53 | Zugangsschlüssel und geheimer Schlüssel              | Kann derselbe Benutzer wie für SES sein                            |
-| Cloudflare      | API-Token                                            | Nicht der globale Schlüssel                                        |
-| deSEC           | Token                                                |                                                                    |
-| DigitalOcean    | API-Token                                            |                                                                    |
-| Gandi           | Persönlicher Zugangstoken                            |                                                                    |
-| Hetzner         | API-Token                                            | DNS in der Hetzner Console, nicht die alte DNS Console             |
-| INWX            | Benutzer und Passwort                                | Am besten ein Unterbenutzer nur für Nameserver                     |
-| IONOS           | API-Schlüssel                                        | Domains und Webhosting, nicht IONOS Cloud                          |
-| netcup          | API-Schlüssel                                        | CloudDNS. Für andere Domains gibt es die ältere CCP-Schnittstelle. |
-| OVHcloud        | Anwendungsschlüssel, Geheimnis, Verbraucherschlüssel |                                                                    |
-| Porkbun         | API-Schlüssel und geheimer Schlüssel                 | „API Access“ muss bei jeder Domain an sein                         |
-| PowerDNS        | Adresse und Schlüssel der API                        | Dein eigener Nameserver                                            |
-| United Domains  | API-Schlüssel                                        |                                                                    |
+| Anbieter        | Was du eingibst                                      | Hinweis                                                                                                    |
+| --------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Amazon Route 53 | Zugangsschlüssel und geheimer Schlüssel              | Kann derselbe Benutzer wie für SES sein                                                                    |
+| Cloudflare      | API-Token                                            | Nicht der globale Schlüssel                                                                                |
+| deSEC           | Token                                                |                                                                                                            |
+| DigitalOcean    | API-Token                                            |                                                                                                            |
+| Gandi           | Persönlicher Zugangstoken                            |                                                                                                            |
+| Hetzner         | API-Token                                            | DNS in der Hetzner Console. Token aus der früheren DNS Console gehen nicht mehr                            |
+| INWX            | Benutzer und Passwort                                | Am besten ein Unterbenutzer nur für Nameserver                                                             |
+| IONOS           | API-Schlüssel                                        | Domains und Webhosting, nicht IONOS Cloud                                                                  |
+| netcup          | API-Schlüssel                                        | CloudDNS. Für andere Domains gibt es die ältere CCP-Schnittstelle.                                         |
+| OVHcloud        | Anwendungsschlüssel, Geheimnis, Verbraucherschlüssel |                                                                                                            |
+| Porkbun         | API-Schlüssel und geheimer Schlüssel                 | „API Access“ muss bei jeder Domain an sein                                                                 |
+| PowerDNS        | Adresse und Schlüssel der API                        | Dein eigener Nameserver                                                                                    |
+| Technitium      | Adresse der Weboberfläche und API-Token              | Dein eigener Nameserver. Der Benutzer des Tokens braucht je Zone die Rechte „View“, „Modify“ und „Delete“. |
+| United Domains  | API-Schlüssel                                        |                                                                                                            |
 
 Liegt eine Domain woanders, prüft Relais sie trotzdem und zeigt dir die Einträge zum Kopieren.
 

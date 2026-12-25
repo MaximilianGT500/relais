@@ -30,8 +30,8 @@ export function Palette({ open, onClose, range }: { open: boolean; onClose: () =
   return (
     <BaseDialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-black/70 transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0" />
-        <BaseDialog.Popup className="fixed top-[12vh] left-1/2 z-50 w-[calc(100%-2rem)] max-w-[620px] -translate-x-1/2 overflow-hidden rounded-lg border border-edge bg-sheet shadow-2xl shadow-black outline-hidden transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0">
+        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-veil transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+        <BaseDialog.Popup className="fixed top-[12vh] left-1/2 z-50 w-[calc(100%-2rem)] max-w-[620px] -translate-x-1/2 overflow-hidden rounded-lg border border-edge bg-sheet shadow-2xl shadow-shade outline-hidden transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0">
           <BaseDialog.Title className="sr-only">{t`Suche`}</BaseDialog.Title>
           <Finder onClose={onClose} range={range} />
         </BaseDialog.Popup>

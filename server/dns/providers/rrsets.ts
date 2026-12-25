@@ -16,6 +16,8 @@ export function absoluteValue(type: string, text: string, zone: string): string 
 
 export const labelOf = (name: string, zone: string) => relativeName(name, zone) || '@'
 
+export const pathLabel = (label: string) => encodeURIComponent(label).replaceAll('%40', '@')
+
 export const nameOf = (label: string, zone: string) => (label === '' || label === '@' ? zone : `${label.toLowerCase()}.${zone}`)
 
 export function zoneSet(

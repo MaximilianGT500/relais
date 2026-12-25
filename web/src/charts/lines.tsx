@@ -69,7 +69,7 @@ export function LineChart({
                 x2={width}
                 y1={y(tick)}
                 y2={y(tick)}
-                stroke={tick === 0 ? '#363636' : TONES.grid}
+                stroke={tick === 0 ? TONES.base : TONES.grid}
                 shapeRendering="crispEdges"
               />
               <text x={left - 10} y={y(tick) + 4} textAnchor="end" fontSize="12" fill={TONES.axis} className="num">
@@ -108,10 +108,17 @@ export function LineChart({
           ))}
           <path d={path} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
           {hovered && (
-            <line x1={x(hovered.ts)} x2={x(hovered.ts)} y1={TOP} y2={TOP + plotHeight} stroke="#636363" shapeRendering="crispEdges" />
+            <line x1={x(hovered.ts)} x2={x(hovered.ts)} y1={TOP} y2={TOP + plotHeight} stroke={TONES.cross} shapeRendering="crispEdges" />
           )}
           {(hovered ?? last) && (
-            <circle cx={x((hovered ?? last)!.ts)} cy={y((hovered ?? last)!.value)} r="4" fill={color} stroke="#000" strokeWidth="2" />
+            <circle
+              cx={x((hovered ?? last)!.ts)}
+              cy={y((hovered ?? last)!.value)}
+              r="4"
+              fill={color}
+              stroke={TONES.ground}
+              strokeWidth="2"
+            />
           )}
           <rect
             x={left}

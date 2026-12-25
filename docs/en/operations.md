@@ -6,7 +6,7 @@
 - [Backup and restore](#backup-and-restore)
 - [Moving to another server](#moving-to-another-server)
 - [Forgotten password](#forgotten-password)
-- [Language](#language)
+- [Language and appearance](#language-and-appearance)
 - [What Relais stores and for how long](#what-relais-stores-and-for-how-long)
 - [Prometheus and API](#prometheus-and-api)
 - [Log](#log)
@@ -135,11 +135,13 @@ Relais sets a new password and shows it. It also ends all sessions of this accou
 docker compose exec relais relais password emi
 ```
 
-## Language
+## Language and appearance
 
 Every account chooses its language under **Settings › My account**. The language of alerts, the daily report and e-mails is set under **Settings › Notifications**. Log and command line follow `RELAIS_LANGUAGE` in the [`.env`](env.md).
 
 Relais counts days in your time zone. That one is in the `.env` as well, as `TZ`.
+
+Dark, light or same as your device: you switch it in the menu at the bottom left. It applies to the browser you set it in.
 
 ## What Relais stores and for how long
 

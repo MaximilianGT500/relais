@@ -93,8 +93,8 @@ Im Protokoll steht der Einrichtungscode. Relais lauscht zuerst nur auf `127.0.0.
 | Tag      | Was du bekommst                             |
 | -------- | ------------------------------------------- |
 | `latest` | Den neuesten Stand                          |
-| `2.1`    | Version 2.1 mit allen Fehlerbehebungen dazu |
-| `2.1.0`  | Genau diese Version                         |
+| `2.2`    | Version 2.2 mit allen Fehlerbehebungen dazu |
+| `2.2.0`  | Genau diese Version                         |
 | `sha-…`  | Das Image zu einem bestimmten Commit        |
 
 Das Image läuft auf `amd64` und `arm64`. Relais arbeitet ohne Root-Rechte, und das Dateisystem des Containers ist schreibgeschützt. Schreiben kann Relais nur in den Ordner `data` neben der `compose.yaml`, dort liegen Datenbank und Schlüssel. Er gehört dem Benutzer 1000, andere Benutzer des Servers können ihn nicht lesen. Die Rechte setzt der Container beim Start selbst. Nimmst du Caddy dazu, legt es seine Zertifikate in den Ordner `caddy`. PostgreSQL bekommt den Ordner `postgres`. Docker-Volumes gibt es nicht.

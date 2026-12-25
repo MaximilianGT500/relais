@@ -1,7 +1,7 @@
 import { toZoneText, type PlannedSet } from '../../../shared/records.ts'
 import { m } from '../../../shared/speech.ts'
 import { DnsApiError, DnsHttp, asciiName, type DnsClient, type ZoneRef } from '../client.ts'
-import { absoluteValue, labelOf, nameOf, zoneSet } from './rrsets.ts'
+import { absoluteValue, labelOf, nameOf, pathLabel, zoneSet } from './rrsets.ts'
 
 interface Paged {
   meta?: { pagination?: { next_page?: number | null } }
@@ -20,8 +20,6 @@ interface Action {
   status: 'running' | 'success' | 'error'
   error?: { code: string; message: string } | null
 }
-
-const pathLabel = (label: string) => encodeURIComponent(label).replaceAll('%40', '@')
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -74,9 +72,11 @@ export class HetznerClient extends DnsHttp implements DnsClient {
       id: number
       name: string
       ttl: number
+      mode?: 'primary' | 'secondary'
       authoritative_nameservers?: { assigned?: string[] }
     }>('/zones', 'zones', 50)
-    return zones.map((zone) => ({
+    const writable = zones.filter((zone) => zone.mode !== 'secondary')
+    return writable.map((zone) => ({
       id: String(zone.id),
       name: asciiName(zone.name),
       nameservers: (zone.authoritative_nameservers?.assigned ?? []).map(asciiName),

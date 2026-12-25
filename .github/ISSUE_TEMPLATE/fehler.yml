@@ -12,7 +12,7 @@ body:
     attributes:
       label: Version von Relais
       description: Zeigt `sudo relais status` oder `docker compose exec relais relais version`.
-      placeholder: 2.1.0
+      placeholder: 2.2.0
     validations:
       required: true
   - type: dropdown

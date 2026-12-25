@@ -146,8 +146,8 @@ export function Dot({ tone, inline = false }: { tone: Tone; inline?: boolean }) 
 export function Logo({ size = 20 }: { size?: number }) {
   return (
     <svg viewBox="0 0 20 20" width={size} height={size} aria-hidden="true">
-      <path d="M9.25 1.5a7.75 7.75 0 0 0 0 15.5z" fill="#fff" />
-      <path d="M10.75 3a7.75 7.75 0 0 1 0 15.5z" fill="#fff" fillOpacity=".5" />
+      <path d="M9.25 1.5a7.75 7.75 0 0 0 0 15.5z" fill="currentColor" />
+      <path d="M10.75 3a7.75 7.75 0 0 1 0 15.5z" fill="currentColor" fillOpacity=".5" />
     </svg>
   )
 }

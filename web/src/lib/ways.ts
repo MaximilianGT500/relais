@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { SERVICES, type ServiceType } from '@shared/services.ts'
+import { SERVICES, splitWay, type ServiceType } from '@shared/services.ts'
 import type { MailFeature, MailServerInfo } from '@shared/types.ts'
 import type { Badges } from '@shared/views.ts'
 import { TONES, WAY_TONES } from '../charts/base.tsx'
@@ -35,5 +35,13 @@ export function useWays(): Way[] {
 }
 
 export function wayOf(ways: Way[], id: string): Way {
+  const { type, passage } = splitWay(id)
+  if (passage) {
+    const base = wayOf(ways, type)
+    const server = ways[0]?.title ?? t`Mailserver`
+    return passage === 'app'
+      ? { ...base, title: t`${base.title}, direkt` }
+      : { ...base, title: t`${server} über ${base.title}`, tone: `color-mix(in oklab, ${base.tone} 60%, ${TONES.mid})` }
+  }
   return ways.find((way) => way.id === id) ?? { id: id as WayId, title: SERVICES[id as ServiceType]?.title ?? id, tone: TONES.mid }
 }

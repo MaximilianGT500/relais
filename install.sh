@@ -23,6 +23,7 @@ SPEECH="de"
 YES=0
 MODE="install"
 WARNINGS=0
+REPLACING=""
 
 bold=""
 dim=""
@@ -811,6 +812,15 @@ report() {
   say "  sudo relais help      Alle Befehle" "  sudo relais help      All commands"
 }
 
+go_back() {
+  if [ -z "$REPLACING" ] || [ ! -f "$DIR/.compose.vorher" ]; then return 0; fi
+  mv "$DIR/.compose.vorher" "$DIR/compose.yaml"
+  (cd "$DIR" && sha256sum compose.yaml >.compose.sha256)
+  compose --profile caddy --profile postgres start >>"$LOG" 2>&1 || true
+  say "Das Update ist abgebrochen, es gilt weiter die bisherige compose.yaml." "The update was cancelled, the previous compose.yaml stays in place."
+}
+trap go_back EXIT
+
 prepare_data() {
   local project pair target volume source moved="" targets=()
   project="$(compose config --format json | tr -d '\n' | sed -n 's/^{ *"name": *"\([^"]*\)".*/\1/p')"
@@ -845,9 +855,9 @@ prepare_data() {
   rm -f "$DIR/.compose.vorher"
   if [ -n "$moved" ]; then
     ok "Deine Daten liegen jetzt in Ordnern unter $DIR" \
-        "Your data is now in folders under $DIR"
+      "Your data is now in folders under $DIR"
     say "Die alten Volumes bleiben als Reserve. Läuft alles, löschst du sie mit: sudo docker volume rm$moved" \
-        "The old volumes stay as a reserve. Once everything works, delete them with: sudo docker volume rm$moved"
+      "The old volumes stay as a reserve. Once everything works, delete them with: sudo docker volume rm$moved"
   fi
 }
 
@@ -936,7 +946,10 @@ update_relais() {
   ensure_docker
   before="$(running_version)"
   save_before_update
-  if [ -z "$SOURCE" ]; then cp -p "$DIR/compose.yaml" "$DIR/.compose.vorher"; fi
+  if [ -z "$SOURCE" ]; then
+    cp -p "$DIR/compose.yaml" "$DIR/.compose.vorher"
+    REPLACING=1
+  fi
   fetch_files
   if [ ! -f "$DIR/.env" ]; then
     cp "$DIR/$(pick .env.example .env.en.example)" "$DIR/.env"

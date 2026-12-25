@@ -7,7 +7,7 @@ import { download, usePages } from '../lib/api.ts'
 import { plural } from '../lib/format.ts'
 import { say, t } from '../lib/i18n.ts'
 import { useFilters, useRange, type Search } from '../lib/search.ts'
-import { useWays, wayOf } from '../lib/ways.ts'
+import { useServer, useWays, wayOf } from '../lib/ways.ts'
 import { Button, SearchField, Select, type Option } from '../ui/controls.tsx'
 import { Empty, Loading, Page, Problem, RangePicker } from '../ui/layout.tsx'
 import { complain } from '../ui/overlay.tsx'
@@ -87,6 +87,7 @@ export function Messages() {
   const [search, setFilters] = useFilters()
   const [saving, setSaving] = useState(false)
   const ways = useWays()
+  const server = useServer()
   const { q, status, direction, provider, category, kind, via, complaint } = search
   const params = { range, q, status, direction, provider, category, kind, via, complaint }
   const list = usePages<DeliveryItem>('deliveries', params)
@@ -95,7 +96,14 @@ export function Messages() {
   const viaOptions: Option<string>[] = [
     { value: 'all', label: t`Jeder Weg` },
     { value: 'direct', label: t`Direkt vom Mailserver` },
-    ...ways.filter((way) => way.id !== 'server').map((way) => ({ value: way.id, label: way.title })),
+    ...ways
+      .filter((way) => way.id !== 'server')
+      .flatMap((way) =>
+        (server.configured ? [way.id, `${way.id}.app`, `${way.id}.server`] : [way.id]).map((value) => ({
+          value,
+          label: wayOf(ways, value).title,
+        })),
+      ),
   ]
   const reason = category
     ? (reasonTitle({ category, status: status?.startsWith('rejected') || direction === 'in' ? 'rejected' : 'bounced' }) ?? category)

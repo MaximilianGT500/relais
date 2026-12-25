@@ -81,6 +81,11 @@ export async function sendingDetail(ctx: Context, id: number, span: Range, admin
      FROM deliveries WHERE last_at >= :from AND via = :type AND status = 'delivered'${only ? '' : ' AND account = :id'}`,
     { from: bounds.from, type: service.type, ...(only ? {} : { id }) },
   ))!
+  const passages = (await db.get<{ app: number; server: number }>(
+    `SELECT count(*) FILTER (WHERE source <> 'server') AS app, count(*) FILTER (WHERE source = 'server') AS server
+     FROM deliveries WHERE last_at >= :from AND via = :type${only ? '' : ' AND account = :id'}`,
+    { from: bounds.from, type: service.type, ...(only ? {} : { id }) },
+  ))!
   const rate = (name: string) => gauges.series(`service.${name}`, String(id), bounds.from, bounds.to, bounds.step)
   const { driver } = service
   return {
@@ -101,6 +106,7 @@ export async function sendingDetail(ctx: Context, id: number, span: Range, admin
     suppressed: driver.suppressed ? (snapshots.get(services.key(id, 'suppressed')) ?? { at: 0, data: [] }) : null,
     series: await seriesOf(ctx, service, bounds),
     engagement,
+    passages,
     bounceRate: await rate('bounce_rate'),
     complaintRate: await rate('complaint_rate'),
     own: ownDomains(ctx),

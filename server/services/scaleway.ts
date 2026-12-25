@@ -25,8 +25,8 @@ interface Email {
   status: string
   status_details?: string | null
   try_count: number
-  last_tries: { rank: number; tried_at: string; code: number; message: string }[]
-  flags: string[]
+  last_tries?: { rank: number; tried_at: string; code: number; message: string }[] | null
+  flags?: string[] | null
 }
 
 interface Domain {
@@ -43,6 +43,7 @@ type LastStatus = Partial<Record<`${RecordName}_record`, { status: string } | nu
 
 const PAGE = 100
 const PAGES = 30
+const FIRST_PAGES = 200
 const FLAGS: [string, FailureCategory][] = [
   ['blocklisted', 'suppressed'],
   ['mailbox_not_found', 'mailbox_unknown'],
@@ -50,7 +51,9 @@ const FLAGS: [string, FailureCategory][] = [
   ['spam', 'spam_content'],
 ]
 
-const replyOf = (attempt: Email['last_tries'][number] | undefined, detail: string | null | undefined) => {
+type Attempt = NonNullable<Email['last_tries']>[number]
+
+const replyOf = (attempt: Attempt | undefined, detail: string | null | undefined) => {
   const text = attempt?.message?.trim() ?? ''
   if (!attempt?.code || !text) return text || detail || null
   return text.startsWith(String(attempt.code)) ? text : `${attempt.code} ${text}`
@@ -61,8 +64,9 @@ export function eventsOf(email: Email): ServiceEvent[] {
   const updated = moment(email.updated_at) ?? created
   if (created === null || updated === null) return []
   const rcpt = email.mail_rcpt || email.rcpt_to || null
-  const tries = email.last_tries.toSorted((a, b) => a.rank - b.rank)
+  const tries = (email.last_tries ?? []).toSorted((a, b) => a.rank - b.rank)
   const last = tries.at(-1)
+  const flags = email.flags ?? []
   const common = {
     remoteId: email.id.toLowerCase(),
     messageId: trimId(email.message_id),
@@ -82,14 +86,14 @@ export function eventsOf(email: Email): ServiceEvent[] {
       at,
       ref: `${email.id}|deferred|${attempt.rank}`,
       reply: replyOf(attempt, null),
-      ...(email.flags.includes('greylisted') ? { category: 'greylisted' as const } : {}),
+      ...(flags.includes('greylisted') ? { category: 'greylisted' as const } : {}),
     })
   }
   const at = moment(last?.tried_at) ?? updated
   if (email.status === 'sent')
     events.push({ ...common, kind: 'delivered', at, ref: refOf(email.id, 'delivered', rcpt, at), reply: replyOf(last, null) })
   if (email.status === 'failed' || email.status === 'canceled') {
-    const category = email.status === 'canceled' ? 'policy' : (FLAGS.find(([flag]) => email.flags.includes(flag))?.[1] ?? null)
+    const category = email.status === 'canceled' ? 'policy' : (FLAGS.find(([flag]) => flags.includes(flag))?.[1] ?? null)
     events.push({
       ...common,
       kind: 'bounced',
@@ -97,7 +101,7 @@ export function eventsOf(email: Email): ServiceEvent[] {
       ref: refOf(email.id, 'bounced', rcpt, at),
       reply: replyOf(last, email.status_details),
       category,
-      failure: email.flags.includes('hard_bounce') ? 'hard' : email.flags.includes('soft_bounce') ? 'soft' : null,
+      failure: flags.includes('hard_bounce') ? 'hard' : flags.includes('soft_bounce') ? 'soft' : null,
     })
   }
   return events
@@ -106,11 +110,12 @@ export function eventsOf(email: Email): ServiceEvent[] {
 export function scaleway(config: ServiceConfig, base = 'https://api.scaleway.com'): ServiceDriver {
   const api = new ServiceApi(`${base}/transactional-email/v1alpha1/regions/fr-par`, { 'x-auth-token': config.secretKey ?? '' })
   const project = { project_id: config.projectId ?? '' }
+  const reach = config.scope === 'all' ? {} : project
 
   const list = async () => {
     const found: Domain[] = []
     for (let page = 1; page <= 10; page++) {
-      const result = await api.ask<{ domains?: Domain[] }>('/domains', { query: { ...project, page, page_size: PAGE } })
+      const result = await api.ask<{ domains?: Domain[] }>('/domains', { query: { ...reach, page, page_size: PAGE } })
       found.push(...(result.domains ?? []))
       if ((result.domains?.length ?? 0) < PAGE) break
     }
@@ -202,13 +207,15 @@ export function scaleway(config: ServiceConfig, base = 'https://api.scaleway.com
         })
     },
     unsuppress: async (entry) => void (await api.ask(`/blocklists/${encodeURIComponent(entry.id)}`, { method: 'DELETE' })),
-    pull: async (cursor) => {
+    pull: async (cursor, signal) => {
+      const pages = typeof cursor === 'number' ? PAGES : FIRST_PAGES
       const since = typeof cursor === 'number' ? cursor : Date.now() - 7 * DAY
       const events: ServiceEvent[] = []
       let latest = since
-      for (let page = 1; page <= PAGES; page++) {
+      for (let page = 1; page <= pages; page++) {
+        signal.throwIfAborted()
         const result = await api.ask<{ emails?: Email[] }>('/emails', {
-          query: { ...project, order_by: 'updated_at_desc', page, page_size: PAGE },
+          query: { ...reach, order_by: 'updated_at_desc', page, page_size: PAGE },
         })
         const emails = result.emails ?? []
         for (const email of emails) {

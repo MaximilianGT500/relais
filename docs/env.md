@@ -163,7 +163,7 @@ Du kannst sie auch weglassen und später im Browser eintragen.
 | `RELAIS_LANGUAGE` | Die Sprache für Benachrichtigungen, Protokoll und neue Zugänge: `de`, `en`, `fr`, `es`, `it` oder `nl`                                         | `de`                         |
 | `TZ`              | Deine Zeitzone. Danach richten sich Tageswerte und der Tagesbericht.                                                                           | `Europe/Berlin`              |
 | `LOG_LEVEL`       | Wie viel im Protokoll steht: `debug`, `info`, `warn` oder `error`                                                                              | `info`                       |
-| `RELAIS_TAG`      | Welches Image läuft: `latest`, eine Reihe wie `2.1` oder eine genaue Version wie `2.1.0`                                                       | `latest`                     |
+| `RELAIS_TAG`      | Welches Image läuft: `latest`, eine Reihe wie `2.2` oder eine genaue Version wie `2.2.0`                                                       | `latest`                     |
 | `APP_SECRET`      | Eigener Schlüssel für gespeicherte Passwörter und Token. Änderst du ihn später, musst du alle Zugangsdaten in den Einstellungen neu eintragen. | wird erzeugt und gespeichert |
 
 ## Was gilt, die `.env` oder die Einstellungen?

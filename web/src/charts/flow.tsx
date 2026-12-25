@@ -108,7 +108,16 @@ export function FlowChart({ links, range }: { links: FlowLink[]; range: string |
   const [active, setActive] = useState<string | null>(null)
   const [tip, setTip] = useState<{ x: number; y: number; link: FlowLink } | null>(null)
   const sum = (side: 'from' | 'to', id: string) => links.filter((link) => link[side] === id).reduce((total, link) => total + link.value, 0)
-  const senders = [...new Set(['server', ...ways.map((way) => way.id), ...links.map((link) => link.from)])]
+  const known = ways.slice(1).map((way) => way.id)
+  const senders = [
+    ...new Set([
+      'server',
+      ...known.map((id) => `${id}.server`),
+      ...known,
+      ...known.map((id) => `${id}.app`),
+      ...links.map((link) => link.from),
+    ]),
+  ]
     .filter((id) => id !== 'internal' && id !== 'inbound')
     .map((id): NodeInfo => {
       const way = wayOf(ways, id)
@@ -192,8 +201,11 @@ export function FlowChart({ links, range }: { links: FlowLink[]; range: string |
       <span className="block truncate text-sm text-soft">{node.label}</span>
       <span className="flex items-baseline gap-2">
         <span
-          className="text-lg font-medium tracking-[-0.01em]"
-          style={{ color: node.tone === TONES.wait || node.tone === TONES.fail ? node.tone : undefined }}
+          className={cx(
+            'text-lg font-medium tracking-[-0.01em]',
+            node.tone === TONES.wait && 'text-wait',
+            node.tone === TONES.fail && 'text-fail',
+          )}
         >
           {count(node.value)}
         </span>

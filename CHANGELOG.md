@@ -2,6 +2,35 @@
 
 Alle wichtigen Änderungen an Relais stehen in dieser Datei. Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 2.2.0 (2026-12-25)
+
+Relais gibt es jetzt auch in Hell, und es zeigt Nachrichten, die deine Anwendungen direkt an einen Versanddienst übergeben, getrennt von denen deines Mailservers.
+
+### Neu
+
+- **Heller Modus**: Dunkel, hell oder so, wie dein Gerät eingestellt ist. Umschalten kannst du im Menü unten links, bei der Anmeldung und unter **Einstellungen › Mein Konto**
+- **Versanddienste als zweite Datenquelle**: Die Übersicht, die Seite jedes Dienstes und jede Nachricht zeigen, ob sie über deinen Mailserver lief oder direkt beim Dienst ankam. Unter **Nachrichten** filterst du danach. [So funktioniert es](docs/verbinden.md#über-den-mailserver-oder-direkt)
+- **Hinweis**, wenn dein Mailserver über einen Dienst sendet, mit dem Relais noch nicht verbunden ist
+- **Scaleway TEM** liest auf Wunsch alle Projekte, die der Schlüssel sieht
+- **Technitium** als DNS-Anbieter
+
+### Verbessert
+
+- Der erste Abruf bei Scaleway TEM holt bis zu 20.000 statt 3.000 Nachrichten
+- Bremst ein DNS-Anbieter die Abfragen, wartet Relais länger und versucht es öfter
+
+### Behoben
+
+- **Hetzner**: Einträge der Hauptdomain ließen sich nicht ändern, Hetzner antwortete mit 404. Danke an [Bennet Gallein](https://github.com/bennetgallein)
+- **Hetzner**: Sekundäre Zonen erscheinen nicht mehr, dort lassen sich keine Einträge ändern
+- **Gandi**: Relais schickt den Namen der Hauptdomain jetzt so, wie Gandi ihn dokumentiert. Bisher drohte derselbe Fehler wie bei Hetzner
+- **OVHcloud**: Lange TXT-Einträge wie DKIM-Schlüssel mit 2048 Bit kommen in der Form an, die OVHcloud annimmt
+- **Installationsskript**: Bricht ein Update ab, gilt weiter die bisherige `compose.yaml`. Beim Umstieg von 2.0.1 oder älter hätte Relais sonst mit leeren Ordnern starten können
+
+### Update
+
+Mit `sudo relais update` ist nichts weiter zu tun. Sendest du über Scaleway TEM und hast es noch nicht verbunden, hol das unter **Versanddienste** nach.
+
 ## 2.1.0 (2026-12-25)
 
 Deine Daten liegen jetzt in normalen Ordnern neben der `compose.yaml` statt in Docker-Volumes.

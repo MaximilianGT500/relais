@@ -171,6 +171,37 @@ export function rejectReasons(db: Db, from: number, to: number): Promise<Categor
   )
 }
 
+interface FlowRow {
+  origin: string
+  target: string
+  value: number
+}
+
+async function splitServices(db: Db, from: number, to: number, rows: FlowRow[]): Promise<FlowRow[]> {
+  const shares = await db.all<{ via: string; app: number; server: number }>(
+    `SELECT via, count(*) FILTER (WHERE source <> 'server') AS app, count(*) FILTER (WHERE source = 'server') AS server
+     FROM deliveries WHERE via IS NOT NULL AND last_at >= ? AND last_at < ? AND ${OUT} GROUP BY via`,
+    [from, to],
+  )
+  const targets = await db.all<{ via: string; target: string; app: number; total: number }>(
+    `SELECT via, CASE WHEN status IN ('delivered', 'relayed') THEN 'delivered' WHEN status IN ('bounced', 'expired') THEN 'bounced' ELSE 'waiting' END AS target,
+       count(*) FILTER (WHERE source <> 'server') AS app, count(*) AS total
+     FROM deliveries WHERE via IS NOT NULL AND last_at >= ? AND last_at < ? AND ${OUT} GROUP BY 1, 2`,
+    [from, to],
+  )
+  return rows.flatMap((row) => {
+    const share = shares.find((entry) => entry.via === row.origin)
+    if (!share) return [row]
+    if (share.app === 0 || share.server === 0) return [{ ...row, origin: `${row.origin}.${share.app === 0 ? 'server' : 'app'}` }]
+    const part = targets.find((entry) => entry.via === row.origin && entry.target === row.target)
+    const app = part && part.total > 0 ? Math.round((row.value * part.app) / part.total) : 0
+    return [
+      { ...row, origin: `${row.origin}.app`, value: app },
+      { ...row, origin: `${row.origin}.server`, value: row.value - app },
+    ].filter((entry) => entry.value > 0)
+  })
+}
+
 export async function flow(db: Db, from: number, to: number): Promise<FlowLink[]> {
   const rows = await db.all<{ origin: string; target: string; value: number }>(
     `SELECT CASE
@@ -194,7 +225,18 @@ export async function flow(db: Db, from: number, to: number): Promise<FlowLink[]
       "SELECT sum(n) FROM scan_stats WHERE ts >= ? AND ts < ? AND outbound = 0 AND action IN ('add header', 'rewrite subject')",
       [from, to],
     )) ?? 0
-  const links = rows.filter((row) => row.target !== null).map((row) => ({ from: row.origin, to: row.target, value: row.value }))
+  const links = (
+    await splitServices(
+      db,
+      from,
+      to,
+      rows.filter((row) => row.target !== null),
+    )
+  ).map((row) => ({
+    from: row.origin,
+    to: row.target,
+    value: row.value,
+  }))
   const inbox = links.find((link) => link.from === 'inbound' && link.to === 'inbox')
   if (inbox && junk > 0) {
     const moved = Math.min(junk, inbox.value)

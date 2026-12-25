@@ -107,7 +107,7 @@ export function ColumnChart({
                       x2={width}
                       y1={y}
                       y2={y}
-                      stroke={tick === 0 ? '#363636' : TONES.grid}
+                      stroke={tick === 0 ? TONES.base : TONES.grid}
                       strokeWidth="1"
                       shapeRendering="crispEdges"
                     />
@@ -134,7 +134,7 @@ export function ColumnChart({
                 )
               })}
               {active !== null && (
-                <rect x={LEFT + active * band} y={TOP} width={band} height={plotHeight} fill="#ffffff" fillOpacity="0.07" />
+                <rect x={LEFT + active * band} y={TOP} width={band} height={plotHeight} fill="currentColor" fillOpacity="0.07" />
               )}
               {points.map((point, index) => {
                 const x = LEFT + index * band + (band - thick) / 2

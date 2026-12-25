@@ -22,6 +22,7 @@ const SHIMS: Record<string, string> = {
 const NODE: Record<string, string> = { 'node:crypto': shim('crypto.ts'), 'node:net': shim('net.ts'), 'node:url': shim('url.ts') }
 
 const languages = resolve(project, 'shared/languages')
+const theme = resolve(project, 'web/public/theme.js')
 
 function recordedStart(): number {
   if (!existsSync(snapshot)) throw new Error('Es fehlen die Daten für die Demo. Führe zuerst „npm run demo:record“ aus.')
@@ -47,6 +48,7 @@ export default defineConfig({
     {
       name: 'languages',
       generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'theme.js', source: readFileSync(theme, 'utf8') })
         for (const name of readdirSync(languages))
           this.emitFile({
             type: 'asset',
@@ -55,6 +57,9 @@ export default defineConfig({
           })
       },
       configureServer(server) {
+        server.middlewares.use('/theme.js', (_request, response) => {
+          response.setHeader('content-type', 'text/javascript').end(readFileSync(theme))
+        })
         server.middlewares.use('/languages', (request, response, next) => {
           const name = request.url?.split('?')[0]?.slice(1) ?? ''
           if (!readdirSync(languages).includes(name)) return next()

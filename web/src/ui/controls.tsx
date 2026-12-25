@@ -19,7 +19,7 @@ import { cx } from './cx.ts'
 type Look = 'solid' | 'line' | 'quiet' | 'danger'
 
 const LOOKS: Record<Look, string> = {
-  solid: 'bg-white text-black hover:bg-[#dcdcdc] disabled:bg-raise disabled:text-faint',
+  solid: 'bg-bright text-ground hover:bg-bright/85 disabled:bg-raise disabled:text-faint',
   line: 'border border-edge text-ink hover:border-faint hover:bg-raise disabled:border-line disabled:text-faint disabled:hover:bg-transparent',
   quiet: 'text-soft hover:bg-raise hover:text-ink disabled:text-faint disabled:hover:bg-transparent',
   danger: 'border border-edge text-fail hover:border-fail disabled:border-line disabled:text-faint',
@@ -110,7 +110,7 @@ export function Select<T extends string>({
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
         <BaseSelect.Positioner align="start" sideOffset={6} alignItemWithTrigger={false} className="z-50 outline-hidden">
-          <BaseSelect.Popup className="max-h-(--available-height) min-w-(--anchor-width) origin-(--transform-origin) overflow-y-auto rounded-lg border border-edge bg-sheet p-1 text-sm shadow-2xl shadow-black transition-[opacity,scale] duration-100 data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0">
+          <BaseSelect.Popup className="max-h-(--available-height) min-w-(--anchor-width) origin-(--transform-origin) overflow-y-auto rounded-lg border border-edge bg-sheet p-1 text-sm shadow-2xl shadow-shade transition-[opacity,scale] duration-100 data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0">
             <BaseSelect.List>
               {options.map((option) => (
                 <BaseSelect.Item
@@ -236,9 +236,9 @@ export function Switch({
       onCheckedChange={onChange}
       disabled={disabled}
       aria-label={label}
-      className="flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-edge p-0.5 transition-colors duration-150 data-checked:border-white data-checked:bg-white data-disabled:opacity-40"
+      className="flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-edge p-0.5 transition-colors duration-150 data-checked:border-bright data-checked:bg-bright data-disabled:opacity-40"
     >
-      <BaseSwitch.Thumb className="size-3.5 rounded-full bg-faint transition-[translate,background-color] duration-150 data-checked:translate-x-4 data-checked:bg-black" />
+      <BaseSwitch.Thumb className="size-3.5 rounded-full bg-faint transition-[translate,background-color] duration-150 data-checked:translate-x-4 data-checked:bg-ground" />
     </BaseSwitch.Root>
   )
 }
@@ -261,10 +261,10 @@ export function Checkbox({
       onCheckedChange={onChange}
       aria-label={label}
       onClick={(event) => event.stopPropagation()}
-      className="relative flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm border border-edge text-black before:absolute before:-inset-2 hover:border-faint data-checked:border-white data-checked:bg-white data-indeterminate:border-white data-indeterminate:bg-white"
+      className="relative flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm border border-edge text-ground before:absolute before:-inset-2 hover:border-faint data-checked:border-bright data-checked:bg-bright data-indeterminate:border-bright data-indeterminate:bg-bright"
     >
       <BaseCheckbox.Indicator className="flex data-unchecked:hidden">
-        {partial ? <span className="h-0.5 w-2 bg-black" /> : <Check size={12} strokeWidth={3} />}
+        {partial ? <span className="h-0.5 w-2 bg-ground" /> : <Check size={12} strokeWidth={3} />}
       </BaseCheckbox.Indicator>
     </BaseCheckbox.Root>
   )
@@ -276,7 +276,7 @@ export function Tip({ text, children }: { text: ReactNode; children: ReactElemen
       <BaseTooltip.Trigger render={children} />
       <BaseTooltip.Portal>
         <BaseTooltip.Positioner sideOffset={6} className="z-60">
-          <BaseTooltip.Popup className="max-w-72 rounded-md border border-edge bg-sheet px-2.5 py-1.5 text-xs text-ink shadow-xl shadow-black transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0">
+          <BaseTooltip.Popup className="max-w-72 rounded-md border border-edge bg-sheet px-2.5 py-1.5 text-xs text-ink shadow-xl shadow-shade transition-opacity duration-100 data-ending-style:opacity-0 data-starting-style:opacity-0">
             {text}
           </BaseTooltip.Popup>
         </BaseTooltip.Positioner>

@@ -16,6 +16,7 @@ import { Empty, Loaded, Page, RangePicker, Section } from '../../ui/layout.tsx'
 import { CheckMark } from '../../ui/marks.tsx'
 import { Table, type Column } from '../../ui/table.tsx'
 import { ServiceDialog } from './connect.tsx'
+import { Unconnected } from './unconnected.tsx'
 import { Quota, RESULTS, ServiceMark, feedbackText, healthOf, placeOf } from './parts.tsx'
 
 const good = (point: Point) => (point.delivered ?? 0) + (point.relayed ?? 0)
@@ -131,7 +132,7 @@ function Content({ data, onAdd }: { data: SendingOverview; onAdd: (() => void) |
       <Empty
         title={t`Noch kein Versanddienst verbunden`}
         action={onAdd && <Button onClick={onAdd}>{t`Dienst verbinden`}</Button>}
-      >{t`Verschickst du über Amazon SES, Brevo, Scaleway oder einen anderen Dienst, holt Relais von dort das Ergebnis jeder Nachricht, dein Kontingent, den Stand deiner Domains und die Sperrliste.`}</Empty>
+      >{t`Verschickst du über Amazon SES, Brevo, Scaleway oder einen anderen Dienst, holt Relais von dort das Ergebnis jeder Nachricht, auch wenn sie nie über deinen Mailserver lief. Dazu kommen dein Kontingent, der Stand deiner Domains und die Sperrliste.`}</Empty>
     )
   const types = [...new Set(items.map(({ item }) => item.type))] as ServiceType[]
   return (
@@ -179,6 +180,7 @@ export function Sending() {
         </>
       }
     >
+      <Unconnected className="mb-10" />
       <Loaded query={sending}>{(data) => <Content data={data} onAdd={admin ? () => setAdding(true) : null} />}</Loaded>
       <ServiceDialog target={open ? 'new' : null} onClose={close} />
     </Page>

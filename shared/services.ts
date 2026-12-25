@@ -106,8 +106,18 @@ export const SERVICES: Record<ServiceType, ServiceInfo> = {
     fields: [
       field('projectId', m`Projekt-ID`, { placeholder: '11111111-1111-1111-1111-111111111111' }),
       secret('secretKey', m`Geheimer Schlüssel`, { hint: m`Der API-Schlüssel braucht Zugriff auf Transactional Email in diesem Projekt.` }),
+      field('scope', m`Nachrichten holen aus`, {
+        options: [
+          ['project', m`Nur diesem Projekt`],
+          ['all', m`Allen Projekten, die der Schlüssel sieht`],
+        ],
+        hint: m`Nimm alle Projekte, wenn deine Anwendungen über ein anderes Projekt senden als dein Mailserver.`,
+      }),
     ],
-    steps: [m`Erstelle in Scaleway unter „IAM“ einen API-Schlüssel.`, m`Die Projekt-ID steht in den Einstellungen des Projekts.`],
+    steps: [
+      m`Erstelle in Scaleway unter „IAM“ einen API-Schlüssel, dessen Regel „TransactionalEmailFullAccess“ enthält.`,
+      m`Die Projekt-ID steht in den Einstellungen des Projekts.`,
+    ],
     url: 'https://console.scaleway.com/iam/api-keys',
     addDomain: true,
   },
@@ -202,5 +212,12 @@ export const SERVICES: Record<ServiceType, ServiceInfo> = {
 export const SERVICE_TYPES = Object.keys(SERVICES) as ServiceType[]
 
 export const isServiceType = (value: string): value is ServiceType => Object.hasOwn(SERVICES, value)
+
+export type Passage = 'app' | 'server'
+
+export function splitWay(way: string): { type: string; passage: Passage | null } {
+  const [type = '', passage] = way.split('.')
+  return { type, passage: passage === 'app' || passage === 'server' ? passage : null }
+}
 
 export const originTitle = (origin: string) => (isServiceType(origin) ? SERVICES[origin].title : null)

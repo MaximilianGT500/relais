@@ -181,7 +181,7 @@ function Timeline({ detail }: { detail: MessageDetail }) {
                 {timeSeconds(event.at)}
               </div>
               <div className="relative flex justify-center">
-                <span className="relative z-10 mt-1 h-fit bg-black py-0.5">
+                <span className="relative z-10 mt-1 h-fit bg-ground py-0.5">
                   <StatusMark status={status} label={false} />
                 </span>
                 {!last && <span className="absolute top-3 bottom-[-6px] w-px bg-edge" />}
@@ -358,7 +358,12 @@ function Body({ detail }: { detail: MessageDetail }) {
             detail.size ? ([t`Größe`, bytes(detail.size)] as [string, ReactNode]) : null,
             detail.messageId ? ([t`Message-ID`, <Copyable key="mid" value={detail.messageId} />] as [string, ReactNode]) : null,
             detail.qid ? ([t`Queue-ID`, <Copyable key="qid" value={detail.qid} />] as [string, ReactNode]) : null,
-            detail.via ? ([t`Versanddienst`, SERVICES[detail.via].title] as [string, ReactNode]) : null,
+            detail.via
+              ? ([
+                  t`Versanddienst`,
+                  detail.source === 'server' ? SERVICES[detail.via].title : t`${SERVICES[detail.via].title}, direkt übergeben`,
+                ] as [string, ReactNode])
+              : null,
             detail.remoteId ? ([t`Kennung beim Dienst`, <Copyable key="remote" value={detail.remoteId} />] as [string, ReactNode]) : null,
             detail.parent
               ? ([

@@ -7,6 +7,7 @@ import { ColumnChart } from '../charts/columns.tsx'
 import { FlowChart } from '../charts/flow.tsx'
 import { BarList, Split } from '../charts/small.tsx'
 import { useAdmin } from '../app/session.tsx'
+import { Unconnected } from './sending/unconnected.tsx'
 import { useApi } from '../lib/api.ts'
 import { ago, change, count, percent, plural } from '../lib/format.ts'
 import { say, t } from '../lib/i18n.ts'
@@ -162,6 +163,8 @@ function Content({ data }: { data: OverviewData }) {
           )}
         </div>
       )}
+
+      <Unconnected className="-mt-2 mb-10" />
 
       <Section title={t`Weg der Nachrichten`}>
         <FlowChart links={data.flow} range={range} />

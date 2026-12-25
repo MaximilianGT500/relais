@@ -112,6 +112,7 @@ export interface Badges {
   server: MailServerInfo
   rspamd: boolean
   sending: { id: number; type: ServiceType; name: string }[]
+  unconnected: ServiceType[]
   sources: Pick<SourceStatus, 'id' | 'title' | 'group' | 'enabled' | 'ok' | 'lastOkAt' | 'lastError'>[]
 }
 
@@ -212,6 +213,7 @@ export interface SendingDetail {
   suppressed: Snapshot<ServiceSuppressed[]> | null
   series: Point[]
   engagement: { delivered: number; opened: number; clicked: number; complained: number }
+  passages: { app: number; server: number }
   bounceRate: GaugePoint[]
   complaintRate: GaugePoint[]
   own: string[]

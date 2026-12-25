@@ -6,6 +6,7 @@ import { Button, Field, Input, SecretInput } from '../ui/controls.tsx'
 import { Problem } from '../ui/layout.tsx'
 import { Logo } from '../ui/marks.tsx'
 import { LanguageSelect } from './language.tsx'
+import { ThemeSelect } from './theme.tsx'
 
 const SessionContext = createContext<SessionInfo | null>(null)
 
@@ -26,7 +27,10 @@ function Gate({ title, text, children }: { title: string; text?: string; childre
       <h1 className="mt-6 text-xl font-medium tracking-[-0.015em]">{title}</h1>
       {text && <p className="mt-2 text-soft">{text}</p>}
       <div className="mt-7">{children}</div>
-      <LanguageSelect quiet className="mt-8 -ml-3 self-start" />
+      <div className="mt-8 flex items-center justify-between gap-4">
+        <LanguageSelect quiet className="-ml-3" />
+        <ThemeSelect />
+      </div>
     </main>
   )
 }
