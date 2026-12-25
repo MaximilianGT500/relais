@@ -70,7 +70,7 @@ TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:5432/postgres npm test
 
 Ändere SQL deshalb nur so, dass beide Datenbanken es verstehen. Unterschiede gleicht `server/db/sql.ts` aus.
 
-Änderst du `install.sh` oder etwas in `docker/`, prüf es mit `shellcheck install.sh docker/relais docker/relais-host`.
+Änderst du `install.sh` oder etwas in `docker/`, prüf es mit `shellcheck install.sh docker/relais docker/relais-host docker/entrypoint.sh`.
 
 ## Texte und Sprachen
 

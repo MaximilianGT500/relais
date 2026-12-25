@@ -35,12 +35,12 @@ COPY --from=web /app/dist ./dist
 COPY package.json ./
 COPY shared ./shared
 COPY server ./server
-COPY --chmod=755 docker/relais /usr/local/bin/relais
+COPY --chmod=755 docker/relais docker/entrypoint.sh /usr/local/bin/
 COPY --from=packages --chown=node:node /data /data
 USER node
 EXPOSE 8095
-VOLUME /data
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --start-interval=2s --retries=3 \
   CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT || 8095}/healthz`).then((reply) => process.exit(reply.ok ? 0 : 1), () => process.exit(1))"]
+ENTRYPOINT ["entrypoint.sh"]
 CMD ["node", "server/index.ts"]

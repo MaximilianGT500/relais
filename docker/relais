@@ -1,2 +1,2 @@
 #!/bin/sh
-exec node /app/server/cli.ts "$@"
+exec entrypoint.sh node /app/server/cli.ts "$@"

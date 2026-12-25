@@ -1,4 +1,6 @@
 /backups
+/caddy
+/postgres
 /data
 dist
 node_modules

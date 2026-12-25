@@ -10,6 +10,7 @@ services:
     build: .
     container_name: relais
     restart: unless-stopped
+    user: '0:0'
     env_file:
       - path: .env
         required: false
@@ -21,12 +22,18 @@ services:
     ports:
       - ${RELAIS_BIND:-127.0.0.1}:${RELAIS_PORT:-8095}:8095
     volumes:
-      - data:/data
+      - ./data:/data
     read_only: true
     tmpfs:
       - /tmp
     cap_drop:
       - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - KILL
+      - SETGID
+      - SETUID
     security_opt:
       - no-new-privileges:true
     stop_grace_period: 20s
@@ -47,7 +54,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: relais
     volumes:
-      - postgres:/var/lib/postgresql
+      - ./postgres:/var/lib/postgresql
     shm_size: 128m
     security_opt:
       - no-new-privileges:true
@@ -75,17 +82,11 @@ services:
       DOMAIN: ${DOMAIN:-localhost}
     volumes:
       - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
+      - ./caddy/data:/data
+      - ./caddy/config:/config
     security_opt:
       - no-new-privileges:true
     depends_on:
       relais:
         condition: service_healthy
     logging: *logging
-
-volumes:
-  data:
-  postgres:
-  caddy-data:
-  caddy-config:

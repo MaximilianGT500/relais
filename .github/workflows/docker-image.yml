@@ -67,25 +67,33 @@ jobs:
       - name: Start im Container prüfen
         run: |
           docker image ls relais:test --format 'Größe: {{.Size}}' | tee -a "$GITHUB_STEP_SUMMARY"
-          docker run -d --name relais-test --read-only --tmpfs /tmp --cap-drop ALL -p 127.0.0.1:8095:8095 relais:test
+          docker tag relais:test "$IMAGE:pruefung"
+          export RELAIS_TAG=pruefung
+          docker compose up -d --no-build
           for _ in $(seq 1 60); do
-            if [ "$(docker inspect -f '{{.State.Health.Status}}' relais-test)" = "healthy" ]; then
+            if [ "$(docker inspect -f '{{.State.Health.Status}}' relais)" = "healthy" ]; then
               curl -fsS http://127.0.0.1:8095/healthz
-              docker exec relais-test relais code
-              docker exec relais-test relais users
-              docker exec relais-test relais backup >sicherung.tar.gz
+              docker compose exec -T relais relais code
+              docker compose exec -T relais relais users
+              docker compose exec -T relais relais backup >sicherung.tar.gz
               tar -tzf sicherung.tar.gz
+              docker compose stop
+              sudo test "$(sudo find data ! -uid 1000 | wc -l)" -eq 0
+              test "$(stat -c %a data)" = 700
+              docker compose run --rm --no-deps -T relais relais restore <sicherung.tar.gz
+              test -z "$(docker inspect -f '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}}{{end}}{{end}}' relais)"
+              docker compose down
               exit 0
             fi
             sleep 1
           done
-          docker logs relais-test
+          docker compose logs
           exit 1
 
       - name: Umzug nach PostgreSQL prüfen
         run: |
           docker network create relais-test
-          docker run -d --name relais-db --network relais-test -e POSTGRES_USER=relais -e POSTGRES_PASSWORD=relais postgres:19-alpine
+          docker run -d --name relais-db --network relais-test -e POSTGRES_USER=relais -e POSTGRES_PASSWORD=relais -v "$PWD/postgres:/var/lib/postgresql" postgres:19-alpine
           for _ in $(seq 1 60); do
             if docker exec relais-db pg_isready -q -h 127.0.0.1 -U relais; then break; fi
             sleep 1

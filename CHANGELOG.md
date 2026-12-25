@@ -2,6 +2,31 @@
 
 Alle wichtigen Änderungen an Relais stehen in dieser Datei. Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 2.1.0 (2026-12-25)
+
+Deine Daten liegen jetzt in normalen Ordnern neben der `compose.yaml` statt in Docker-Volumes.
+
+### Geändert
+
+- **Ordner statt Volumes**: Datenbank und Schlüssel in `data`, PostgreSQL in `postgres`, die Zertifikate von Caddy in `caddy`. Mit dem Installationsskript findest du alles unter `/opt/relais`. Der Container setzt beim Start die Rechte: Lesen kann den Ordner `data` nur root und der Benutzer 1000
+
+### Update
+
+Mit dem Installationsskript genügt `sudo relais update`, deine Daten ziehen dabei um. Die alten Volumes bleiben liegen, bis du sie löschst.
+
+Mit Docker Compose allein nimmst du sie über eine Sicherung mit:
+
+```sh
+docker compose exec -T relais relais backup >relais.tar.gz
+docker compose down
+curl -fsSLO https://raw.githubusercontent.com/MaximilianGT500/relais/main/compose.yaml
+docker compose pull
+docker compose run --rm --no-deps -T relais relais restore <relais.tar.gz
+docker compose up -d
+```
+
+Läuft PostgreSQL im zweiten Container, startest du ihn vor dem Einspielen mit `docker compose up -d --wait postgres`.
+
 ## 2.0.1 (2026-12-24)
 
 Zwei falsche Alarme weniger: Relais liest Reverse DNS jetzt richtig und erwartet nur noch Dienste, die dein Server auch anbietet.

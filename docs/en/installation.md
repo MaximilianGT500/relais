@@ -93,11 +93,11 @@ The log shows the setup code. At first Relais only listens on `127.0.0.1:8095`. 
 | Tag      | What you get                        |
 | -------- | ----------------------------------- |
 | `latest` | The newest state                    |
-| `2.0`    | Version 2.0 including all bug fixes |
-| `2.0.0`  | Exactly this version                |
+| `2.1`    | Version 2.1 including all bug fixes |
+| `2.1.0`  | Exactly this version                |
 | `sha-…`  | The image for one particular commit |
 
-The image runs on `amd64` and `arm64`. The container works without root privileges and with a read-only file system. It can only write to the volume `data`, which holds the database and the key.
+The image runs on `amd64` and `arm64`. Relais works without root privileges, and the file system of the container is read-only. Relais can only write to the folder `data` next to the `compose.yaml`, which holds the database and the keys. It belongs to user 1000, other users of the server cannot read it. The container sets the permissions itself when it starts. If you add Caddy, it puts its certificates into the folder `caddy`. PostgreSQL gets the folder `postgres`. There are no Docker volumes.
 
 How to run it with PostgreSQL instead of SQLite is described under [Operations](operations.md#sqlite-or-postgresql).
 

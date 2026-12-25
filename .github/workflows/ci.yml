@@ -89,7 +89,7 @@ jobs:
 
       - name: Skripte prüfen
         run: |
-          shellcheck install.sh docker/relais docker/relais-host
+          shellcheck install.sh docker/relais docker/relais-host docker/entrypoint.sh
           bash install.sh --lang de --help
           bash install.sh --lang en --help
           sudo bash install.sh --check --yes

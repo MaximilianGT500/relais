@@ -4,3 +4,5 @@ demo/public
 node_modules
 package-lock.json
 test/fixtures
+/caddy
+/postgres

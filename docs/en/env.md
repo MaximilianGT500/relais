@@ -163,7 +163,7 @@ You can also leave them out and enter them in the browser later.
 | `RELAIS_LANGUAGE` | The language for notifications, log and new accounts: `de`, `en`, `fr`, `es`, `it` or `nl`                                     | `de`               |
 | `TZ`              | Your time zone. Daily figures and the daily report follow it.                                                                  | `Europe/Berlin`    |
 | `LOG_LEVEL`       | How much is in the log: `debug`, `info`, `warn` or `error`                                                                     | `info`             |
-| `RELAIS_TAG`      | Which image runs: `latest`, a series like `2.0` or an exact version like `2.0.0`                                               | `latest`           |
+| `RELAIS_TAG`      | Which image runs: `latest`, a series like `2.1` or an exact version like `2.1.0`                                               | `latest`           |
 | `APP_SECRET`      | Your own key for stored passwords and tokens. If you change it later, you have to enter all credentials in the settings again. | created and stored |
 
 ## Which one counts, the `.env` or the settings?

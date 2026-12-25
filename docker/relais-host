@@ -145,7 +145,7 @@ status() {
     if [ "$(database_kind)" = "postgres" ]; then
       say "  Datenbank  PostgreSQL" "  Database   PostgreSQL"
     else
-      size="$(compose exec -T relais du -sh /data 2>/dev/null </dev/null | awk '{ print $1 }')"
+      size="$(du -sh "$DIR/data" 2>/dev/null | awk '{ print $1 }')"
       say "  Datenbank  SQLite, $size" "  Database   SQLite, $size"
     fi
     newest="$(curl -fsSL --max-time 5 "$RAW/package.json" 2>/dev/null | sed -n 's/^ *"version": "\([0-9.]*\)".*/\1/p' || true)"
@@ -309,17 +309,10 @@ edit_env() {
   ok "Die Änderungen gelten jetzt" "The changes are active now"
 }
 
-volumes() {
-  local project
-  project="$(compose config --format json | tr -d '\n' | sed -n 's/^{ *"name": *"\([^"]*\)".*/\1/p')"
-  docker volume ls -q --filter "label=com.docker.compose.project=${project:-relais}" | grep -E '_(data|postgres)$' | tr '\n' ' ' || true
-}
-
 uninstall() {
-  local kept mailcow
+  local mailcow
   agree "Relais von diesem Server entfernen? Deine Daten bleiben vorerst erhalten." "Remove Relais from this server? Your data stays for now." ||
     fail "Abgebrochen." "Cancelled."
-  kept="$(volumes)"
   compose --profile caddy --profile postgres down --remove-orphans
   mailcow="$(docker ps --filter label=com.docker.compose.service=nginx-mailcow --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | head -n 1 || true)"
   if [ -n "$mailcow" ] && [ -f "$mailcow/data/conf/nginx/relais.conf" ]; then
@@ -330,8 +323,8 @@ uninstall() {
   fi
   rm -f "$0"
   ok "Relais ist entfernt" "Relais is removed"
-  say "Einstellungen und Daten liegen noch auf dem Server. Endgültig löschst du sie mit:" "Settings and data are still on the server. Delete them for good with:"
-  printf '  docker volume rm %s\n  rm -r %s\n' "${kept:-relais_data }" "$DIR"
+  say "Einstellungen und Daten liegen noch in $DIR. Endgültig löschst du sie mit:" "Settings and data are still in $DIR. Delete them for good with:"
+  printf '  sudo rm -r %s\n' "$DIR"
 }
 
 entry() { printf '  %-35s%s\n' "$1" "$(pick "$2" "$3")"; }
