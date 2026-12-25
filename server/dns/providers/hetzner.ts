@@ -21,6 +21,8 @@ interface Action {
   error?: { code: string; message: string } | null
 }
 
+const pathLabel = (label: string) => encodeURIComponent(label).replaceAll('%40', '@')
+
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export class HetznerClient extends DnsHttp implements DnsClient {
@@ -83,7 +85,7 @@ export class HetznerClient extends DnsHttp implements DnsClient {
   }
 
   async sets(zone: ZoneRef) {
-    const sets = await this.#pages<HetznerSet>(`/zones/${zone.id}/rrsets`, 'rrsets', 100)
+    const sets = await this.#pages<HetznerSet>(`/zones/${zone.id}/rrsets`, 'rrsets', 50)
     return sets.map((set) =>
       zoneSet(zone.name, this.types, {
         name: nameOf(set.name, zone.name),
@@ -98,7 +100,7 @@ export class HetznerClient extends DnsHttp implements DnsClient {
   async apply(zone: ZoneRef, changes: PlannedSet[]) {
     const ordered = [...changes.filter((change) => change.after.length === 0), ...changes.filter((change) => change.after.length > 0)]
     for (const change of ordered) {
-      const path = `/zones/${zone.id}/rrsets/${encodeURIComponent(labelOf(change.name, zone.name))}/${change.type}`
+      const path = `/zones/${zone.id}/rrsets/${pathLabel(labelOf(change.name, zone.name))}/${change.type}`
       if (change.after.length === 0) {
         await this.#settle(this.#ask(path, 'DELETE'))
         continue

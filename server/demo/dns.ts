@@ -198,6 +198,7 @@ export function hetznerApi(store: ZoneStore, token: string): Hono {
   const fail = (c: Http, status: 401 | 404 | 409 | 422, code: string, message: string) => c.json({ error: { code, message } }, status)
   app.use(async (c, next) => {
     if (c.req.header('authorization') !== `Bearer ${token}`) return fail(c, 401, 'unauthorized', 'unable to authenticate')
+    if (/%40/i.test(new URL(c.req.url).pathname)) return fail(c, 404, 'not_found', 'rrset not found')
     await next()
   })
   const start = () => {
@@ -212,7 +213,7 @@ export function hetznerApi(store: ZoneStore, token: string): Hono {
     return c.json({ action: { id, status: left > 1 ? 'running' : 'success', error: null } })
   })
   const page = <T>(c: Http, key: string, items: T[]) => {
-    const size = Math.min(Number(c.req.query('per_page')) || 25, 100)
+    const size = Math.min(Number(c.req.query('per_page')) || 25, 50)
     const current = Number(c.req.query('page')) || 1
     const last = Math.max(1, Math.ceil(items.length / size))
     return c.json({
