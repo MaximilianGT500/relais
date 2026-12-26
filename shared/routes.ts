@@ -35,7 +35,7 @@ export const ROUTE_PRESETS: Record<RoutePresetId, RoutePreset> = {
     user: { label: m`SMTP-Benutzer`, placeholder: 'postmaster@example.com' },
     password: { label: m`SMTP-Passwort` },
     note: m`Die DKIM-Einträge für deine Domain zeigt dir Mailgun unter „Sending“, „Domains“.`,
-    pattern: /(^|\.)mailgun\.org$/,
+    pattern: /^smtp\.(eu\.)?mailgun\.org$/,
     include: 'mailgun.org',
   },
   mailjet: {
@@ -45,7 +45,7 @@ export const ROUTE_PRESETS: Record<RoutePresetId, RoutePreset> = {
     user: { label: m`API-Schlüssel` },
     password: { label: m`Geheimer Schlüssel` },
     note: m`Den DKIM-Eintrag zeigt dir Mailjet in den Einstellungen der Absenderdomain.`,
-    pattern: /(^|\.)mailjet\.com$/,
+    pattern: /^in(-v\d+)?\.mailjet\.com$/,
     include: 'spf.mailjet.com',
   },
   brevo: {
@@ -55,7 +55,7 @@ export const ROUTE_PRESETS: Record<RoutePresetId, RoutePreset> = {
     user: { label: m`SMTP-Benutzer`, placeholder: 'emi@example.com' },
     password: { label: m`SMTP-Schlüssel` },
     note: m`Nimm einen SMTP-Schlüssel, keinen API-Schlüssel. Die DKIM-Einträge zeigt dir Brevo unter „Domains“.`,
-    pattern: /(^|\.)(brevo|sendinblue)\.com$/,
+    pattern: /^smtp-relay\.(brevo|sendinblue)\.com$/,
   },
   sendgrid: {
     title: SERVICES.sendgrid.title,
@@ -64,7 +64,7 @@ export const ROUTE_PRESETS: Record<RoutePresetId, RoutePreset> = {
     user: { label: m`Benutzer`, value: 'apikey' },
     password: { label: m`API-Schlüssel` },
     note: m`Der Benutzer heißt immer „apikey“. Die CNAME-Einträge zeigt dir SendGrid bei der „Sender Authentication“.`,
-    pattern: /(^|\.)sendgrid\.net$/,
+    pattern: /^smtp\.(eu\.)?sendgrid\.net$/,
   },
   postmark: {
     title: SERVICES.postmark.title,
@@ -73,7 +73,7 @@ export const ROUTE_PRESETS: Record<RoutePresetId, RoutePreset> = {
     user: { label: m`Server-Token` },
     password: { label: m`Server-Token` },
     note: m`Benutzer und Passwort sind beide der Token des Servers in Postmark.`,
-    pattern: /(^|\.)postmarkapp\.com$/,
+    pattern: /^smtp(-broadcasts)?\.postmarkapp\.com$/,
   },
   smtp2go: {
     title: SERVICES.smtp2go.title,
@@ -91,7 +91,7 @@ export const ROUTE_PRESETS: Record<RoutePresetId, RoutePreset> = {
     user: { label: m`SMTP-Benutzer` },
     password: { label: m`SMTP-Passwort` },
     note: m`Den Benutzer legst du bei MailerSend in den Einstellungen der Domain an.`,
-    pattern: /(^|\.)mailersend\.net$/,
+    pattern: /^smtp\.mailersend\.net$/,
   },
   resend: {
     title: SERVICES.resend.title,
@@ -109,7 +109,7 @@ export const ROUTE_PRESETS: Record<RoutePresetId, RoutePreset> = {
     user: { label: m`Projekt-ID`, placeholder: '11111111-1111-1111-1111-111111111111' },
     password: { label: m`Geheimer Schlüssel` },
     note: m`Der Benutzer ist die ID deines Projekts, das Passwort der geheime Teil eines API-Schlüssels.`,
-    pattern: /(^|\.)tem\.(scaleway\.com|scw\.cloud)$/,
+    pattern: /^smtp\.tem\.(scaleway\.com|scw\.cloud)$/,
     include: '_spf.tem.scaleway.com',
     formerly: ['_spf.scw-tem.cloud'],
   },
@@ -123,7 +123,7 @@ export const ROUTE_PRESETS: Record<RoutePresetId, RoutePreset> = {
     user: { label: m`Benutzer`, value: 'SMTP_Injection' },
     password: { label: m`API-Schlüssel` },
     note: m`Der Benutzer heißt immer „SMTP_Injection“. Der API-Schlüssel braucht das Recht „Send via SMTP“.`,
-    pattern: /(^|\.)sparkpostmail\.com$/,
+    pattern: /^smtp\.(eu\.)?sparkpostmail\.com$/,
   },
   custom: {
     title: m`Anderer Server`,
@@ -159,7 +159,7 @@ export function routeTitle(host: string): Text {
 
 export function serviceOfHost(host: string | null | undefined): ServiceType | null {
   if (!host) return null
-  if (/(^|\.)(amazonaws|amazonses)\.com$/i.test(host)) return 'ses'
+  if (/(^|\.)email-smtp(-fips)?\.[a-z0-9-]+(\.vpce)?\.amazonaws\.com$/i.test(host)) return 'ses'
   const id = presetIdFor(host)
   return id === 'custom' ? null : id
 }
