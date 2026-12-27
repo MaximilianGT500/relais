@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Hono } from 'hono'
-import { presetFor, presetIdFor, ROUTE_PRESETS, routeTitle, sesHost, sesRegionOf } from '../shared/routes.ts'
+import { presetFor, presetIdFor, ROUTE_PRESETS, routeTitle, serviceOfHost, sesHost, sesRegionOf } from '../shared/routes.ts'
 import type { ServiceDomain } from '../shared/types.ts'
 import { nextSelector, parseRelay, readRelayTest } from '../server/mail/mailcow.ts'
 import { smtpPassword } from '../server/services/aws.ts'
@@ -22,6 +22,45 @@ test('Versandwege werden am Server erkannt', () => {
   assert.deepEqual(parseRelay('[smtp.example.com]:2587'), { host: 'smtp.example.com', port: 2587 })
   assert.deepEqual(parseRelay('smtp.example.com'), { host: 'smtp.example.com', port: 25 })
   assert.deepEqual(parseRelay('[2001:db8::1]:587'), { host: '2001:db8::1', port: 587 })
+})
+
+test('jeder angebotene Server gehört zu seinem Versanddienst', () => {
+  for (const [id, { hosts }] of Object.entries(ROUTE_PRESETS)) for (const { host } of hosts) assert.equal(serviceOfHost(host), id, host)
+  const others = {
+    'email-smtp.eu-central-1.amazonaws.com': 'ses',
+    'email-smtp-fips.us-east-1.amazonaws.com': 'ses',
+    'vpce-0a1b.email-smtp.eu-central-1.vpce.amazonaws.com': 'ses',
+    'SMTP.EU.MAILGUN.ORG': 'mailgun',
+    'in.mailjet.com': 'mailjet',
+    'smtp-relay.sendinblue.com': 'brevo',
+    'smtp.eu.sendgrid.net': 'sendgrid',
+    'smtp-broadcasts.postmarkapp.com': 'postmark',
+    'mail-eu.smtp2go.com': 'smtp2go',
+    'smtp.tem.scw.cloud': 'scaleway',
+  }
+  for (const [host, service] of Object.entries(others)) assert.equal(serviceOfHost(host), service, host)
+})
+
+test('Server, die nur E-Mails annehmen, zählen nicht als Versanddienst', () => {
+  const inbound = [
+    'inbound-smtp.eu-west-1.amazonaws.com',
+    'ec2-192-0-2-1.eu-central-1.compute.amazonaws.com',
+    'feedback-smtp.eu-central-1.amazonses.com',
+    'mxa.mailgun.org',
+    'mxb.eu.mailgun.org',
+    'parse.mailjet.com',
+    'inbound1.sendinblue.com',
+    'mx.sendgrid.net',
+    'inbound.postmarkapp.com',
+    'inbound.mailersend.net',
+    'rx1.sparkpostmail.com',
+    'rx1.eu.sparkpostmail.com',
+    'blackhole.tem.scaleway.com',
+  ]
+  assert.deepEqual(
+    inbound.filter((host) => serviceOfHost(host) !== null),
+    [],
+  )
 })
 
 test('der neue DKIM-Selektor zählt hoch', () => {

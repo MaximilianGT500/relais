@@ -377,6 +377,27 @@ test('Scaleway TEM: Nachrichten über den Mailserver und direkt aus einer Anwend
   ])
 })
 
+test('eine Zustellung an einen Empfänger bei Mailgun gilt nicht als Versand über Mailgun', async (t) => {
+  const relais = await openRelais()
+  t.after(() => relais.close())
+  const admin = new Browser(relais)
+  await admin.ask('POST', '/api/setup', { code: relais.setupCode, name: 'Emi', password: PASSWORD })
+  const say = (program: string, message: string) => ({ time: at(0), program, priority: 'info', message })
+  await relais.ctx.postfix.ingest([
+    say('postfix/qmgr', '4XyZ1234567890c: from=<emi@example.com>, size=900, nrcpt=1 (queue active)'),
+    say(
+      'postfix/smtp',
+      '4XyZ1234567890c: to=<mia@example.net>, relay=mxa.mailgun.org[192.0.2.25]:25, delay=0.4, delays=0.1/0/0.2/0.1, dsn=2.0.0, status=sent (250 2.0.0 OK)',
+    ),
+  ])
+  assert.deepEqual((await admin.ask('GET', '/api/badges')).body.unconnected, [])
+  const { items } = (await admin.ask('GET', '/api/deliveries?range=24h&via=direct')).body as { items: { rcpt: string }[] }
+  assert.deepEqual(
+    items.map((item) => item.rcpt),
+    ['mia@example.net'],
+  )
+})
+
 test('ein falscher Schlüssel wird gar nicht erst gespeichert', async (t) => {
   const fake = await fakeService({ 'GET /account': new Response('{"message":"Key not found","code":"unauthorized"}', { status: 401 }) })
   t.after(fake.close)
