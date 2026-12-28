@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import pg from 'pg'
 import { createRelais, type Relais } from '../server/app.ts'
+import type { RoundtripRunner } from '../server/roundtrips/manager.ts'
 import { loadConfig } from '../server/config.ts'
 import { setLevel } from '../server/lib/log.ts'
 import type { RawLog } from '../server/parsers/postfix.ts'
@@ -92,10 +93,17 @@ export interface TestRelais extends Relais {
   close: () => Promise<void>
 }
 
-export async function openRelais(env: NodeJS.ProcessEnv = {}, network: NetworkTools = new FakeNetwork()): Promise<TestRelais> {
+export async function openRelais(
+  env: NodeJS.ProcessEnv = {},
+  network: NetworkTools = new FakeNetwork(),
+  roundtrip?: RoundtripRunner,
+): Promise<TestRelais> {
   const dir = mkdtempSync(join(tmpdir(), 'relais-test-'))
   const database = await testDatabase()
-  const relais = await createRelais(loadConfig({ ...database.env, ...env, DATA_DIR: dir }), { network })
+  const relais = await createRelais(loadConfig({ ...database.env, ...env, DATA_DIR: dir }), {
+    network,
+    ...(roundtrip ? { roundtrip } : {}),
+  })
   return {
     ...relais,
     setupCode: relais.accounts.setupCode ?? '',

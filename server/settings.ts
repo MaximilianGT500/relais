@@ -17,6 +17,7 @@ const list = z.array(z.string().trim().min(1)).max(200)
 const port = z.number().int().min(1).max(65535)
 const text = z.string().trim().max(500)
 const secret = z.string().max(2000)
+const hour = z.number().int().min(0).max(23)
 
 const SHAPES = {
   general: z.object({
@@ -60,23 +61,6 @@ const SHAPES = {
     archive: text.default(''),
     insecure: z.boolean().default(false),
   }),
-  roundtrip: z.object({
-    enabled: z.boolean().default(false),
-    minutes: z.number().int().min(5).max(1440).default(30),
-    smtpHost: text.default(''),
-    smtpPort: port.default(587),
-    smtpSecure: z.boolean().default(false),
-    smtpUser: text.default(''),
-    smtpPassword: secret.default(''),
-    from: text.default(''),
-    to: text.default(''),
-    imapHost: text.default(''),
-    imapPort: port.default(993),
-    imapSecure: z.boolean().default(true),
-    imapUser: text.default(''),
-    imapPassword: secret.default(''),
-    insecure: z.boolean().default(false),
-  }),
   privacy: z.object({
     keepSubjects: z.boolean().default(true),
     keepLogs: z.boolean().default(true),
@@ -85,7 +69,8 @@ const SHAPES = {
     logDays: z.number().int().min(1).max(90).default(7),
     statDays: z.number().int().min(30).max(1825).default(400),
   }),
-  digest: z.object({ enabled: z.boolean().default(false), hour: z.number().int().min(0).max(23).default(8) }),
+  digest: z.object({ enabled: z.boolean().default(false), hour: hour.default(8) }),
+  quiet: z.object({ enabled: z.boolean().default(false), from: hour.default(22), to: hour.default(7) }),
 } satisfies Record<SettingsGroup, z.ZodObject>
 
 export type Settings = { [K in SettingsGroup]: z.output<(typeof SHAPES)[K]> }
@@ -96,7 +81,6 @@ const SECRETS: { [K in SettingsGroup]?: string[] } = {
   rspamd: ['password'],
   checks: ['spamhausKey'],
   reports: ['password'],
-  roundtrip: ['smtpPassword', 'imapPassword'],
 }
 
 export class SettingsStore {

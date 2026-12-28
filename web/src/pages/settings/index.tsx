@@ -8,8 +8,9 @@ import { useFilters } from '../../lib/search.ts'
 import { Select } from '../../ui/controls.tsx'
 import { cx } from '../../ui/cx.ts'
 import { Loaded, Page } from '../../ui/layout.tsx'
-import { ChecksPanel, ReportsPanel, RoundtripPanel, RspamdPanel, ServerPanel } from './connections.tsx'
+import { ChecksPanel, ReportsPanel, RspamdPanel, ServerPanel } from './connections.tsx'
 import { DnsPanel } from './dns.tsx'
+import { RoundtripsPanel } from './roundtrips.tsx'
 import { AccessPanel, AccountPanel, AuditPanel, DataPanel, NoticesPanel, SourcesPanel } from './system.tsx'
 
 function Content({ section, data }: { section: string; data: SettingsOverview }) {
@@ -23,7 +24,7 @@ function Content({ section, data }: { section: string; data: SettingsOverview })
     case 'reports':
       return <ReportsPanel settings={data.settings} />
     case 'roundtrip':
-      return <RoundtripPanel settings={data.settings} />
+      return <RoundtripsPanel />
     case 'notices':
       return <NoticesPanel data={data} />
     case 'sources':

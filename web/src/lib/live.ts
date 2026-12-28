@@ -24,7 +24,8 @@ const SNAPSHOTS: [RegExp, string[]][] = [
   [/^rspamd\./, ['rspamd']],
   [/^(domain\.|server$|dns\.)/, ['domains', 'badges']],
   [/^blocklists$/, ['blocklists']],
-  [/^(probes|host|containers|bans|roundtrip)$/, ['services']],
+  [/^(probes|host|containers|bans)$/, ['services']],
+  [/^roundtrip\./, ['services', 'routes', 'roundtrips']],
   [/^(domains|mailboxes|aliases|routes)$/, ['mailboxes', 'routes']],
 ]
 

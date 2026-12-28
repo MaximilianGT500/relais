@@ -29,6 +29,16 @@ export const MAILBOXES: DemoMailbox[] = [
   { address: 'newsletter@lea-shop.example', name: 'Lea Newsletter', quota: 2 * GB, fill: 0.08, messages: 803, sends: 0, receives: 1 },
 ]
 
+export const PROBE_BOX: DemoMailbox = {
+  address: 'test@mia-studio.example',
+  name: 'Mia Test',
+  quota: GB,
+  fill: 0.001,
+  messages: 3,
+  sends: 0,
+  receives: 0,
+}
+
 export interface Remote {
   domain: string
   provider: string

@@ -58,11 +58,13 @@ export class Scheduler {
   }
 
   remove(prefix: string) {
-    for (const [id, state] of this.#jobs) {
-      if (!id.startsWith(prefix)) continue
-      if (state.timer) clearTimeout(state.timer)
-      this.#jobs.delete(id)
-    }
+    for (const id of [...this.#jobs.keys()]) if (id.startsWith(prefix)) this.drop(id)
+  }
+
+  drop(id: string) {
+    const timer = this.#jobs.get(id)?.timer
+    if (timer) clearTimeout(timer)
+    this.#jobs.delete(id)
   }
 
   start() {

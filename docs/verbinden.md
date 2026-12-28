@@ -7,7 +7,7 @@ Alle Verbindungen richtest du im Browser ein. Bei jeder prüft Relais den Zugang
 - [Versanddienste](#versanddienste): [Amazon SES](#amazon-ses) und zehn andere
 - [DNS-Anbieter](#dns-anbieter)
 - [DMARC-Postfach](#dmarc-postfach)
-- [Testnachricht](#testnachricht)
+- [Testnachrichten](#testnachrichten)
 - [Alarme aufs Handy](#alarme-aufs-handy)
 
 Nötig ist nur der Mailserver. Alles andere nimmst du dazu, wann du willst.
@@ -169,12 +169,23 @@ Relais kann ein Postfach abrufen, in dem DMARC- und TLS-Berichte, Beschwerden un
 
 Stalwart wertet Berichte schon selbst aus. Die übernimmt Relais ohne eigenes Postfach.
 
-## Testnachricht
+## Testnachrichten
 
-In festen Abständen schickt Relais eine Nachricht an ein fremdes Postfach und misst, ob und wie schnell sie ankommt. Du richtest das unter **Einstellungen › Testnachricht** ein. Du brauchst ein Postfach auf deinem Server zum Senden und eines bei einem anderen Anbieter zum Empfangen.
+In festen Abständen schickt Relais eine Nachricht an ein fremdes Postfach und misst, ob und wie schnell sie ankommt. Du richtest das unter **Einstellungen › Testnachrichten** ein. Du brauchst ein Postfach auf deinem Server zum Senden und eines bei einem anderen Anbieter zum Empfangen.
+
+Du kannst beliebig viele anlegen, zum Beispiel eine je [Versandweg](dns-und-versand.md#versandwege). Jede hat ihren eigenen Absender, ihr Ziel, ihren Abstand, ihren Verlauf und ihren Alarm. **Duplizieren** übernimmt alle Angaben samt Passwörtern, du änderst dann nur den Absender.
+
+- **Nach einem Fehlschlag** testet Relais alle 5 Minuten weiter, höchstens fünfmal, danach gilt wieder dein Abstand.
+- **Im Spam-Ordner** sucht Relais auch. Landet die Nachricht dort, meldet es das als eigenen Alarm.
+- **Kommt sie erst später an**, trägt Relais die Laufzeit nach und löscht die Nachricht.
+- **Ist das Ziel nicht erreichbar**, etwa wegen eines geänderten Passworts, steht das so im Alarm. Als Ausfall deines Versands zählt es nicht.
+
+Der Verlauf steht unter **Dienste**. Mit einer Testnachricht stellt Relais bei einem Ausfall auf Wunsch auch auf einen [Ausweichweg](dns-und-versand.md#ausweichweg) um.
 
 ## Alarme aufs Handy
 
 Unter **Alarme** legst du fest, was Relais meldet und wohin: Discord, Telegram, ntfy, Slack, E-Mail oder dein eigener Webhook. Eine Testnachricht zeigt dir, ob der Kanal funktioniert.
+
+Mit einer **Ruhezeit** unter **Einstellungen › Benachrichtigungen** kommen in der Nacht nur kritische Alarme durch. Den Rest schickt Relais danach in einer einzigen Nachricht. Es gilt die Uhrzeit des Servers.
 
 Schick Alarme nicht nur per E-Mail über denselben Server. Steht der still, kommt auch der Alarm nicht an.

@@ -21,7 +21,10 @@ export function routesOf(ctx: Context, domain: string): MailRoute[] {
   const assigned = (ctx.snapshots.data<MailDomain[]>('domains') ?? []).find((entry) => entry.name === domain)?.route
   const boxes = (ctx.snapshots.data<Mailbox[]>('mailboxes') ?? []).filter((box) => box.domain === domain).map((box) => box.route)
   const ids = new Set([assigned, ...boxes])
-  return routesSnapshot(ctx).filter((route) => ids.has(route.id))
+  const spare = new Set(ctx.fallbacks.sparesOf([...ids].filter((id) => typeof id === 'number')))
+  return routesSnapshot(ctx).filter(
+    (route) => ids.has(route.id) || (spare.has(route.id) && ctx.services.standing(route.host, domain)?.state !== 'missing'),
+  )
 }
 
 export async function refreshDirectory(ctx: Context): Promise<Text> {

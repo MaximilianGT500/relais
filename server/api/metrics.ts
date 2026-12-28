@@ -1,5 +1,7 @@
 import type { ProbeResult, QueueItem, ServiceAccount } from '../../shared/types.ts'
+import { isSlow } from '../../shared/roundtrips.ts'
 import type { Context } from '../context.ts'
+import { routesSnapshot } from '../mail/directory.ts'
 
 type Sample = [labels: Record<string, string>, value: number]
 
@@ -38,6 +40,11 @@ export async function prometheus(ctx: Context): Promise<string> {
   const incidents = await db.all<{ severity: string; n: number }>(
     'SELECT severity, count(*) AS n FROM incidents WHERE resolved_at IS NULL GROUP BY severity',
   )
+  const hostOf = (id: number) => routesSnapshot(ctx).find((route) => route.id === id)?.host ?? 'direct'
+  const tests = ctx.roundtrips.all().flatMap(({ id, name, enabled, config }) => {
+    const last = ctx.roundtrips.runs(id)[0]
+    return enabled && last ? [{ labels: { id: String(id), name }, last, slow: isSlow(last, config.seconds) }] : []
+  })
   const open = (severity: string) => incidents.find((row) => row.severity === severity)?.n ?? 0
   return [
     family(
@@ -87,6 +94,26 @@ export async function prometheus(ctx: Context): Promise<string> {
       'relais_sending_complaint_ratio',
       'Complaint rate reported by the sending service',
       sending((account) => account.complaintRate),
+    ),
+    family(
+      'relais_roundtrip_up',
+      'Last test message arrived in time, 1 or 0',
+      tests.map(({ labels, last, slow }) => [labels, last.ok && !slow ? 1 : 0]),
+    ),
+    family(
+      'relais_roundtrip_seconds',
+      'Time the last test message took to arrive in seconds',
+      tests.flatMap(({ labels, last }): Sample[] => (last.deliverMs === null ? [] : [[labels, last.deliverMs / 1000]])),
+    ),
+    family(
+      'relais_roundtrip_spam',
+      'Last test message landed in the spam folder, 1 or 0',
+      tests.map(({ labels, last }) => [labels, last.spam ? 1 : 0]),
+    ),
+    family(
+      'relais_route_fallback',
+      'Sending route is replaced by its fallback, 1 or 0',
+      ctx.fallbacks.known().map(({ route, item }) => [{ route: route.host, target: hostOf(item.target) }, item.move ? 1 : 0]),
     ),
     family(
       'relais_incidents_open',

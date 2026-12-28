@@ -83,6 +83,17 @@ const server = z
   .toLowerCase()
   .refine((value) => isHost(value) || isIp4(value), m`Der Server muss ein Hostname oder eine IPv4-Adresse sein`)
 const port = z.number().int().min(1).max(65535)
+const fallback = z.object({
+  target: z.number().int().min(0),
+  auto: z.boolean(),
+  roundtrip: z.number().int().nullable().default(null),
+  control: z.number().int().nullable().default(null),
+  fails: z.number().int().min(1).max(20).default(3),
+  slow: z.boolean().default(true),
+  back: z.enum(['auto', 'hand']).default('auto'),
+  goods: z.number().int().min(1).max(20).default(3),
+  minutes: z.number().int().min(0).max(1440).default(60),
+})
 const IMPLICIT_TLS = new Set([465, 2465])
 
 class RouteRisk extends Problem {
@@ -387,11 +398,39 @@ export function manageApi(ctx: Context, audit: Audit) {
 
   api.delete('/routes/:id', async (c) => {
     const known = routeOf(idOf(c))
+    const leading = ctx.fallbacks.leadsTo(known.id)
+    if (leading) throw new InputError(m`Auf diesen Versandweg weicht ${leading} aus. Ändere zuerst dort den Ausweichweg.`)
+    if (ctx.fallbacks.item(known.id)?.move) throw new InputError(m`Stell zuerst zurück, bevor du den Ausweichweg entfernst`)
     const boxes = (ctx.snapshots.data<Mailbox[]>('mailboxes') ?? []).filter((box) => box.route === known.id).map((box) => box.address)
     if (boxes.length > 0) await mail().assignMailboxes(boxes, 0)
     await mail().deleteRoute(known.id)
+    await ctx.fallbacks.remove(known.id)
     await audit(c, m`Versandweg gelöscht`, m`${routeTitle(known.host)}, ${`${known.host}:${known.port}`}`)
     await reload()
+    return c.json({ ok: true })
+  })
+
+  api.put('/routes/:id/fallback', async (c) => {
+    const known = routeOf(idOf(c))
+    const input = await body(c, fallback)
+    const bound = await ctx.fallbacks.save(known, input)
+    const title = routeTitle(known.host)
+    if (bound) await audit(c, m`Versandweg zugeordnet`, m`${bound}: ${title}`)
+    await audit(c, m`Ausweichweg gespeichert`, m`${title} zu ${routeName(input.target || null)}`)
+    return c.json({ bound })
+  })
+
+  api.delete('/routes/:id/fallback', async (c) => {
+    const known = routeOf(idOf(c))
+    await ctx.fallbacks.remove(known.id)
+    await audit(c, m`Ausweichweg entfernt`, routeTitle(known.host))
+    return c.json({ ok: true })
+  })
+
+  api.post('/routes/:id/fallback/switch', async (c) => {
+    const known = routeOf(idOf(c))
+    const { away } = await body(c, z.object({ away: z.boolean() }))
+    await ctx.fallbacks.switch(known.id, away, c.get('user').name)
     return c.json({ ok: true })
   })
 

@@ -1,5 +1,7 @@
 import { FAILURES, type FailureCategory } from '../../shared/failures.ts'
 import { PROVIDERS } from '../../shared/providers.ts'
+import { isSlow } from '../../shared/roundtrips.ts'
+import { routeTitle } from '../../shared/routes.ts'
 import { m, type Text } from '../../shared/speech.ts'
 import type {
   ContainerInfo,
@@ -10,15 +12,15 @@ import type {
   Mailbox,
   ProbeResult,
   QueueItem,
-  RoundtripRun,
   RuleField,
   ServerReport,
   ServiceAccount,
   Severity,
 } from '../../shared/types.ts'
 import type { Context } from '../context.ts'
-import { ago, ahead, duration, percent, plural } from '../lib/format.ts'
-import { ownDomains } from '../mail/directory.ts'
+import { ago, ahead, duration, joined, percent, plural } from '../lib/format.ts'
+import { ownDomains, routesSnapshot } from '../mail/directory.ts'
+import { describePlaces } from '../roundtrips/fallbacks.ts'
 import { totals } from '../stats.ts'
 
 const MINUTE = 60_000
@@ -383,6 +385,87 @@ export const RULES: RuleDefinition[] = [
     },
   },
   {
+    type: 'route_down',
+    group: m`Versanddienste`,
+    title: m`Versandweg nimmt nichts mehr an`,
+    description: m`Über einen Versandweg kam in letzter Zeit keine einzige Nachricht durch. Dafür brauchst du keine Testnachricht.`,
+    severity: 'critical',
+    enabled: true,
+    fields: [field('count', m`Ab`, m`Nachrichten`, 1, 500), field('minutes', m`Zeitraum`, m`Min.`, 5, 240, 5)],
+    defaults: { count: 3, minutes: 30 },
+    evaluate: async (ctx, params, now) => {
+      const findings: Finding[] = []
+      for (const host of new Set(routesSnapshot(ctx).map((route) => route.host))) {
+        const rows = await ctx.db.all<{ state: string; category: string | null; n: number }>(
+          `SELECT CASE WHEN status IN ('delivered', 'relayed') THEN 'good' ELSE 'bad' END AS state, category, count(*) AS n FROM deliveries
+           WHERE last_at >= ? AND source = 'server' AND direction IN ('out', 'forward')
+             AND (relay_host = ? OR (relay_host IS NULL AND (response ${ctx.db.like} ? OR response ${ctx.db.like} ?)))
+             AND (status IN ('delivered', 'relayed', 'deferred') OR category IN ('connection', 'dns', 'tls', 'login_failed', 'relay_denied'))
+           GROUP BY 1, 2 ORDER BY n DESC`,
+          [now - params.minutes! * MINUTE, host, `% ${host}[%`, `%name=${host} %`],
+        )
+        const bad = rows.filter((row) => row.state === 'bad')
+        const total = bad.reduce((sum, row) => sum + row.n, 0)
+        if (total < params.count! || bad.length < rows.length) continue
+        findings.push({
+          subject: host,
+          title: m`${routeTitle(host)} nimmt keine Nachrichten an`,
+          detail: m`${plural(total, m`Nachricht`, m`Nachrichten`)} in ${duration(params.minutes! * MINUTE)}, keine kam durch. Grund: ${FAILURES[bad[0]!.category as FailureCategory]?.title ?? m`Unbekannter Grund`}.`,
+          link: '/versandwege',
+        })
+      }
+      return findings
+    },
+  },
+  {
+    type: 'route_fallback',
+    group: m`Versanddienste`,
+    title: m`Versandweg weicht aus`,
+    description: m`Relais hat Domains auf einen Ausweichweg umgestellt, oder das Ausweichen klappt nicht. Der Alarm endet, sobald alles zurückgestellt ist.`,
+    severity: 'warning',
+    enabled: true,
+    fields: [],
+    defaults: {},
+    evaluate: (ctx) =>
+      ctx.fallbacks.known().flatMap(({ route, item }): Finding[] => {
+        const title = routeTitle(route.host)
+        const link = '/versandwege'
+        const { move, down, stays, blocked, problem } = item
+        const findings: Finding[] = []
+        if (move)
+          findings.push({
+            subject: `${route.id}`,
+            title: m`${title} weicht auf ${move.target} aus`,
+            detail: move.reason
+              ? m`${describePlaces(move)}. Grund: ${move.reason}`
+              : m`${describePlaces(move)}. Umgestellt von ${move.actor}.`,
+            link,
+          })
+        if (blocked)
+          findings.push({
+            subject: `${route.id}:blocked`,
+            title: m`${title} kann nicht ausweichen`,
+            detail: blocked,
+            link,
+            severity: 'critical',
+          })
+        else if (stays.length > 0)
+          findings.push({
+            subject: `${route.id}:stays`,
+            title: m`${plural(stays.length, m`Absender bleibt`, m`Absender bleiben`)} auf ${title}`,
+            detail: joined(
+              stays.slice(0, 5).map((stay) => m`${stay.name}: ${stay.reason}`),
+              '; ',
+            ),
+            link,
+            ...(down ? { severity: 'critical' as const } : {}),
+          })
+        if (problem)
+          findings.push({ subject: `${route.id}:problem`, title: m`Ausweichweg für ${title} ist außer Betrieb`, detail: problem, link })
+        return findings
+      }),
+  },
+  {
     type: 'blocklist',
     group: m`Ruf`,
     title: m`Auf einer Blockliste`,
@@ -616,29 +699,51 @@ export const RULES: RuleDefinition[] = [
     type: 'roundtrip',
     group: m`Dienste`,
     title: m`Testnachricht kommt nicht an`,
-    description: m`Eine Testnachricht kam nicht oder zu langsam an.`,
+    description: m`Eine Testnachricht kam nicht an, brauchte zu lange oder landete im Spam-Ordner. Was zu lange ist, stellst du bei der Testnachricht ein.`,
     severity: 'critical',
     enabled: true,
-    fields: [field('seconds', m`Höchstens`, m`Sek.`, 5, 240, 5)],
-    defaults: { seconds: 120 },
-    evaluate: (ctx, params, now) => {
-      if (!ctx.settings.get('roundtrip').enabled) return []
-      const last = fresh<RoundtripRun[]>(ctx, 'roundtrip', DAY, now)?.[0]
-      if (!last) return null
-      if (!last.ok)
-        return [{ subject: 'all', title: m`Testnachricht kam nicht an`, detail: last.error ?? m`Unbekannter Fehler`, link: '/dienste' }]
-      if (last.deliverMs !== null && last.deliverMs > params.seconds! * 1000)
-        return [
-          {
-            subject: 'all',
-            title: m`Zustellung ist langsam`,
-            detail: m`Die Testnachricht brauchte ${duration(last.deliverMs)}.`,
-            link: '/dienste',
-            severity: 'warning',
-          },
-        ]
-      return []
-    },
+    fields: [field('runs', m`Nach`, m`Fehlschlägen`, 1, 10)],
+    defaults: { runs: 1 },
+    evaluate: (ctx, params, now) =>
+      ctx.roundtrips
+        .all()
+        .filter((item) => item.enabled)
+        .flatMap(({ id, name, config }): Finding[] => {
+          const recent = ctx.roundtrips.runs(id).slice(0, params.runs!)
+          const last = recent[0]
+          if (!last || recent.length < params.runs! || now - last.at > DAY + config.minutes * MINUTE) return []
+          const place = { subject: String(id), link: '/dienste' }
+          if (recent.every((run) => !run.ok))
+            return [
+              last.fault === 'receive'
+                ? {
+                    ...place,
+                    title: m`Ziel der Testnachricht ${name} ist nicht erreichbar`,
+                    detail: last.error ?? m`Unbekannter Fehler`,
+                    severity: 'warning',
+                  }
+                : { ...place, title: m`Testnachricht ${name} kam nicht an`, detail: last.error ?? m`Unbekannter Fehler` },
+            ]
+          if (recent.every((run) => isSlow(run, config.seconds)))
+            return [
+              {
+                ...place,
+                title: m`Testnachricht ${name} ist langsam`,
+                detail: m`Die Testnachricht brauchte ${duration(last.deliverMs!)}.`,
+                severity: 'warning',
+              },
+            ]
+          if (recent.every((run) => run.spam))
+            return [
+              {
+                ...place,
+                title: m`Testnachricht ${name} landet im Spam-Ordner`,
+                detail: m`Sie kam an, aber ${config.to} hat sie als Spam einsortiert.`,
+                severity: 'warning',
+              },
+            ]
+          return []
+        }),
   },
   {
     type: 'mailbox_quota',
@@ -705,7 +810,7 @@ export const RULES: RuleDefinition[] = [
             source.enabled &&
             !source.ok &&
             source.group !== 'system' &&
-            source.id !== 'services.roundtrip' &&
+            !source.id.startsWith('services.roundtrip.') &&
             now - (source.lastOkAt ?? source.lastErrorAt ?? now) >= params.minutes! * MINUTE,
         )
         .map((source) => ({

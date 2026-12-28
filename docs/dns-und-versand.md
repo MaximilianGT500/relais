@@ -3,7 +3,7 @@
 - [DNS-Einträge prüfen](#dns-einträge-prüfen)
 - [DNS-Einträge ändern](#dns-einträge-ändern)
 - [Postfächer und Aliasse](#postfächer-und-aliasse)
-- [Versandwege](#versandwege)
+- [Versandwege](#versandwege): [Ausweichweg](#ausweichweg)
 - [Empfänger nachschlagen](#empfänger-nachschlagen)
 - [Unterschiede zwischen Mailcow und Stalwart](#unterschiede-zwischen-mailcow-und-stalwart)
 - [Wer darf was](#wer-darf-was)
@@ -58,6 +58,28 @@ Ein Versandweg bestimmt, welcher Server die Nachrichten einer Domain oder eines 
 - **Testen** schickt eine Probe über den Weg und nennt dir den Grund, wenn der Server ablehnt. Das geht nur mit Mailcow.
 
 Mailcow verbindet sich mit einem Versandweg immer über STARTTLS. Port 465 geht deshalb nicht, nimm 587.
+
+### Ausweichweg
+
+Nimmt ein Dienst nichts mehr an oder braucht er ewig, kann Relais die Domains und Postfächer dieses Versandwegs auf einen anderen umstellen, zum Beispiel von Scaleway TEM auf Brevo oder auf deinen eigenen Server. Das ist ausgeschaltet, bis du es unter **Versandwege** einrichtest, und geht mit Mailcow und Stalwart.
+
+**Von Hand** genügt es, den Ausweichweg festzulegen. **Jetzt ausweichen** stellt um, **Zurückstellen** macht es rückgängig.
+
+**Von selbst** stellt Relais um, wenn du dem Versandweg eine [Testnachricht](verbinden.md#testnachrichten) zuordnest:
+
+1. Leg auf deinem Mailserver ein eigenes Postfach an, über das sonst niemand schreibt, und dazu eine Testnachricht mit diesem Absender. Das Ziel muss bei einem anderen Anbieter liegen.
+2. Wähle sie beim Ausweichweg aus. Relais ordnet das Postfach fest dem überwachten Versandweg zu und stellt es nie mit um. Nur so merkt es, wann der Weg wieder geht.
+3. Leg fest, nach wie vielen Fehlschlägen in Folge Relais umstellt, und ob es von selbst zurückgeht. Vorgabe sind drei Fehlschläge, zurück nach drei pünktlichen Testnachrichten und frühestens nach einer Stunde.
+
+Was Relais dabei beachtet:
+
+- **Kennt der Ausweichweg eine Domain nicht** oder hat er sie nicht bestätigt, bleibt sie, wo sie ist, und Relais meldet sie. Holst du das nach, zieht sie beim nächsten Fehlschlag mit um. Prüfen kann Relais das nur bei [verbundenen Versanddiensten](verbinden.md#versanddienste).
+- **Liegt es am Ziel**, stellt Relais nichts um. Ein Fehler beim Abruf zählt nie als Ausfall. Sicherer wird es mit einer Gegenprobe, also einer zweiten Testnachricht über einen anderen Weg an dasselbe Ziel: Kommt auch die nicht an, bleibt alles, wie es ist.
+- **Ist der Ausweichweg selbst gestört** oder ausgeschaltet, bleibt ebenfalls alles stehen, und du bekommst einen kritischen Alarm.
+- **Jede Umstellung** löst einen Alarm aus und steht im Änderungsverlauf. Zuordnungen, die du währenddessen selbst änderst, lässt Relais beim Zurückstellen in Ruhe.
+- **Nachrichten in deiner Warteschlange** versucht der Mailserver nach dem Umstellen sofort noch einmal. Was der Dienst schon angenommen hat, holt Relais nicht zurück.
+
+SPF muss beide Wege erlauben, bevor du sie brauchst. Relais prüft das unter **Domains** mit, sobald der Ausweichweg eingerichtet ist.
 
 ## Empfänger nachschlagen
 

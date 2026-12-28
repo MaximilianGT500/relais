@@ -10,6 +10,7 @@ import type {
   RecipientDetail,
   RecipientItem,
   RecipientOverview,
+  ServiceOverview,
   SettingsOverview,
 } from '@shared/views.ts'
 import { failure } from '../../server/api/common.ts'
@@ -287,8 +288,12 @@ async function read(path: string, query: URLSearchParams): Promise<unknown> {
       return { ...reply, incidents: reply.incidents.map(settle) }
     }
     case 'settings': {
-      const [reply, { audit }] = await Promise.all([recorded(path, query) as Promise<SettingsOverview>, backend()])
-      return { ...reply, sources: await young(reply.sources), audit: [...audit, ...reply.audit] }
+      const [reply, { history }] = await Promise.all([recorded(path, query) as Promise<SettingsOverview>, backend()])
+      return { ...reply, sources: await young(reply.sources), audit: [...(await history()), ...reply.audit] }
+    }
+    case 'services': {
+      const [reply, { watched }] = await Promise.all([recorded(path, query) as Promise<ServiceOverview>, backend()])
+      return { ...reply, roundtrips: watched() }
     }
     default:
       return recorded(path, query)

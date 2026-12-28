@@ -1,6 +1,8 @@
-import { RefreshCw } from 'lucide-react'
-import type { ReactNode } from 'react'
-import type { ContainerInfo, RoundtripRun } from '@shared/types.ts'
+import { ChevronRight, RefreshCw } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { judge } from '@shared/roundtrips.ts'
+import type { Text } from '@shared/speech.ts'
+import type { ContainerInfo, RoundtripWatch } from '@shared/types.ts'
 import type { LoginFailures, LoginGroup, ProbeEntry, ServiceOverview } from '@shared/views.ts'
 import { useAdmin } from '../app/session.tsx'
 import { TONES } from '../charts/base.tsx'
@@ -8,7 +10,7 @@ import { ColumnChart } from '../charts/columns.tsx'
 import { LineChart } from '../charts/lines.tsx'
 import { Meter, UptimeStrip } from '../charts/small.tsx'
 import { send, useApi, useSend } from '../lib/api.ts'
-import { ago, ahead, bytes, count, date, DAY, duration, list, percent, plural, span, stamp } from '../lib/format.ts'
+import { ahead, bytes, count, date, DAY, duration, list, percent, plural, span, stamp } from '../lib/format.ts'
 import { say, t } from '../lib/i18n.ts'
 import { useFilters, useGo, useRange } from '../lib/search.ts'
 import { useServer } from '../lib/ways.ts'
@@ -18,6 +20,7 @@ import { Columns, Empty, Facts, Loaded, Page, RangePicker, Section, Tabs } from 
 import { CheckMark, Dot } from '../ui/marks.tsx'
 import { Confirm, complain, notify } from '../ui/overlay.tsx'
 import { Table, type Column } from '../ui/table.tsx'
+import { runText } from './settings/roundtrips.tsx'
 
 function CertificateNote({ probe }: { probe: ProbeEntry }) {
   if (!probe.tls) return <span className="text-faint">{t`Ohne Zertifikat`}</span>
@@ -173,7 +176,7 @@ function Host({ data }: { data: ServiceOverview }) {
 function Containers({ items }: { items: ContainerInfo[] }) {
   const sorted = items.toSorted((a, b) => Number(a.state === 'running') - Number(b.state === 'running') || a.name.localeCompare(b.name))
   return (
-    <ul className="grid grid-cols-1 gap-x-10 sm:grid-cols-2">
+    <ul className="grid grid-cols-1 gap-x-10 sm:grid-cols-2 xl:grid-cols-3">
       {sorted.map((container) => {
         const up = container.state === 'running'
         return (
@@ -240,53 +243,161 @@ function Bans({ data }: { data: ServiceOverview }) {
 }
 
 const passed = (value: string | null) => (value === null ? 'unknown' : value === 'pass' ? 'ok' : 'fail')
+const RUN_TONES = { good: TONES.open, bad: TONES.fail, slow: TONES.wait, open: TONES.blank }
+const SHOWN = 48
 
-function Roundtrip({ data }: { data: ServiceOverview }) {
-  const go = useGo()
-  if (!data.roundtripEnabled) {
-    return (
-      <div className="max-w-prose">
-        <p className="text-soft">{t`Relais kann regelmäßig eine Testnachricht verschicken und messen, wann sie ankommt und ob SPF, DKIM und DMARC bestehen.`}</p>
-        <Button className="mt-4" onClick={() => go('/einstellungen', { section: 'roundtrip' })}>{t`Testnachricht einrichten`}</Button>
-      </div>
-    )
-  }
-  const runs = data.roundtrip.toSorted((a, b) => a.at - b.at)
-  const last = runs.at(-1)
-  const total = (run: RoundtripRun) => run.deliverMs ?? run.sendMs ?? 0
-  const good = runs.filter((run) => run.ok)
-  if (!last) return <p className="text-sm text-faint">{t`Die erste Testnachricht ist noch unterwegs.`}</p>
+function RunStrip({ item }: { item: RoundtripWatch }) {
+  const runs = item.runs.slice(0, SHOWN).toReversed()
   return (
-    <>
+    <div role="img" aria-label={t`Die letzten Testnachrichten von ${item.name}`} className="flex h-6 w-full gap-px">
+      {Array.from({ length: SHOWN - runs.length }, (_, index) => (
+        <span key={`none ${index}`} className="h-full min-w-0 flex-1 rounded-[1px]" style={{ background: TONES.grid }} />
+      ))}
+      {runs.map((run) => {
+        const verdict = judge(run, { seconds: item.seconds, direct: true })
+        return (
+          <Tip
+            key={run.at}
+            text={
+              <>
+                <span className="text-faint">{stamp(run.at)}</span>
+                <br />
+                {runText(run, item.seconds).text}
+                {run.lateMs !== null && (
+                  <>
+                    <br />
+                    {t`Kam nach ${duration(run.lateMs)} doch noch an`}
+                  </>
+                )}
+              </>
+            }
+          >
+            <span
+              className="h-full min-w-0 flex-1 rounded-[1px] hover:brightness-150"
+              style={{ background: RUN_TONES[run.ok && (verdict === 'bad' || run.spam) ? 'slow' : verdict] }}
+            />
+          </Tip>
+        )
+      })}
+    </div>
+  )
+}
+
+function RoundtripDetail({ item }: { item: RoundtripWatch }) {
+  const admin = useAdmin()
+  const run = useSend(() => send<{ message: Text }>('POST', `roundtrips/${item.id}/run`), ['services', 'routes'])
+  const runs = item.runs.toSorted((a, b) => a.at - b.at)
+  const last = runs.at(-1)
+  const good = runs.filter((entry) => entry.ok && entry.deliverMs !== null)
+  const troubled = item.runs.filter((entry) => !entry.ok || entry.spam || entry.lateMs !== null).slice(0, 6)
+  return (
+    <div className="pt-1 pb-6 md:pl-[22px]">
       <div className="mb-5 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
-        <span className="flex items-center gap-2.5 font-medium">
-          <CheckMark state={last.ok ? 'ok' : 'fail'} />
-          {last.ok ? t`Angekommen nach ${span(total(last))}` : t`Nicht angekommen`}
+        <span className="break-words text-soft">
+          {t`${item.from} an ${item.to}, alle ${plural(item.minutes, t`Minute`, t`Minuten`)}`}
+          {item.route && t`, wacht über ${item.route}`}
         </span>
-        {(['spf', 'dkim', 'dmarc'] as const).map((key) => (
-          <span key={key} className="flex items-center gap-2 text-soft">
-            <CheckMark state={passed(last[key])} />
-            {key.toUpperCase()}
-          </span>
-        ))}
-        <span className="num ml-auto text-faint">{ago(last.at)}</span>
+        {last &&
+          (['spf', 'dkim', 'dmarc'] as const).map((key) => (
+            <span key={key} className="flex items-center gap-2 text-soft">
+              <CheckMark state={passed(last[key])} />
+              {key.toUpperCase()}
+            </span>
+          ))}
+        {admin && item.enabled && (
+          <Button
+            className="ml-auto"
+            busy={run.isPending || item.running}
+            onClick={() => run.mutate(undefined, { onSuccess: ({ message }) => notify(item.name, say(message)), onError: complain })}
+          >{t`Jetzt testen`}</Button>
+        )}
       </div>
-      {last.error && <p className="mb-4 text-sm text-fail">{say(last.error)}</p>}
       {good.length > 1 && (
         <LineChart
-          points={good.map((run) => ({ ts: run.at, value: total(run) }))}
-          bounds={{ from: runs[0]!.at, to: Math.max(last.at, runs[0]!.at + 1), step: 60_000 }}
+          points={good.map((entry) => ({ ts: entry.at, value: entry.deliverMs! }))}
+          bounds={{ from: runs[0]!.at, to: Math.max(last!.at, runs[0]!.at + 1), step: 60_000 }}
           label={t`Laufzeit`}
           format={span}
           left={60}
         />
       )}
-    </>
+      {troubled.length > 0 && (
+        <ul className="mt-5 grid gap-1.5 text-sm">
+          {troubled.map((entry) => (
+            <li key={entry.at} className="grid grid-cols-1 gap-x-6 sm:grid-cols-[150px_minmax(0,1fr)]">
+              <span className="num text-faint">{stamp(entry.at)}</span>
+              <span className="min-w-0 break-words">
+                {entry.error ? say(entry.error) : runText(entry, item.seconds).text}
+                {entry.control === false && (
+                  <span className="text-soft"> {t`Auch die Gegenprobe kam nicht an, es liegt also am Ziel.`}</span>
+                )}
+                {entry.lateMs !== null && <span className="text-soft"> {t`Kam nach ${duration(entry.lateMs)} doch noch an.`}</span>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function Roundtrips({ items }: { items: RoundtripWatch[] }) {
+  const admin = useAdmin()
+  const go = useGo()
+  const [open, setOpen] = useState<number | null>(null)
+  if (items.length === 0)
+    return (
+      <div className="max-w-prose">
+        <p className="text-soft">{t`Relais kann regelmäßig Testnachrichten verschicken und messen, wann sie ankommen und ob SPF, DKIM und DMARC bestehen.`}</p>
+        {admin && (
+          <Button className="mt-4" onClick={() => go('/einstellungen', { section: 'roundtrip' })}>{t`Testnachricht einrichten`}</Button>
+        )}
+      </div>
+    )
+  return (
+    <ul>
+      {items.map((item) => {
+        const last = item.runs[0]
+        const result = last ? runText(last, item.seconds) : null
+        const shown = open === item.id
+        return (
+          <li key={item.id} className="border-b border-line">
+            <button
+              type="button"
+              aria-expanded={shown}
+              onClick={() => setOpen(shown ? null : item.id)}
+              className="grid w-full grid-cols-1 items-center gap-x-8 gap-y-2 py-3 text-left text-sm md:grid-cols-[190px_minmax(0,1fr)_394px]"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <ChevronRight size={14} className={cx('shrink-0 text-faint transition-transform duration-150', shown && 'rotate-90')} />
+                <span className="truncate font-medium">{item.name}</span>
+              </span>
+              <RunStrip item={item} />
+              <span className="flex min-w-0 items-center gap-2.5 md:justify-end">
+                {!item.enabled ? (
+                  <span className="text-faint">{t`Ausgeschaltet`}</span>
+                ) : result ? (
+                  <>
+                    <CheckMark state={result.state} />
+                    <span className={cx('truncate', result.state === 'fail' && 'text-fail')}>{result.text}</span>
+                  </>
+                ) : (
+                  <span className="text-faint">{t`Die erste Testnachricht ist noch unterwegs.`}</span>
+                )}
+              </span>
+            </button>
+            {shown && <RoundtripDetail item={item} />}
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
 function Server({ data }: { data: ServiceOverview }) {
   const server = useServer()
+  const admin = useAdmin()
+  const go = useGo()
   return (
     <div className="pt-6">
       <Section title={t`Erreichbarkeit`} note={t`Letzte 24 Stunden`} className="border-t-0 pt-0">
@@ -298,31 +409,40 @@ function Server({ data }: { data: ServiceOverview }) {
           <Probes data={data} />
         )}
       </Section>
+      <Section
+        title={t`Testnachrichten`}
+        note={data.roundtrips.length > 0 ? t`Die letzten ${SHOWN} je Zeile` : undefined}
+        actions={
+          admin &&
+          data.roundtrips.length > 0 && (
+            <Button look="quiet" onClick={() => go('/einstellungen', { section: 'roundtrip' })}>{t`Verwalten`}</Button>
+          )
+        }
+      >
+        <Roundtrips items={data.roundtrips} />
+      </Section>
       <Columns>
         {server.can('host') && (
           <Section title={t`Auslastung`}>
             <Host data={data} />
           </Section>
         )}
-        <Section title={t`Testnachricht`}>
-          <Roundtrip data={data} />
-        </Section>
-        {server.can('containers') && (
-          <Section
-            title={t`Container`}
-            note={data.containers ? plural(data.containers.data.length, t`Container|einer`, t`Container`) : undefined}
-          >
-            {data.containers ? (
-              <Containers items={data.containers.data} />
-            ) : (
-              <p className="text-sm text-faint">{t`Dein Mailserver hat noch keine Angaben geliefert.`}</p>
-            )}
-          </Section>
-        )}
         <Section title={t`Gesperrte Adressen`}>
           <Bans data={data} />
         </Section>
       </Columns>
+      {server.can('containers') && (
+        <Section
+          title={t`Container`}
+          note={data.containers ? plural(data.containers.data.length, t`Container|einer`, t`Container`) : undefined}
+        >
+          {data.containers ? (
+            <Containers items={data.containers.data} />
+          ) : (
+            <p className="text-sm text-faint">{t`Dein Mailserver hat noch keine Angaben geliefert.`}</p>
+          )}
+        </Section>
+      )}
     </div>
   )
 }

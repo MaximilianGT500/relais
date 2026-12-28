@@ -19,13 +19,15 @@ import { setOwnLanguage } from './lib/speech.ts'
 import { ownDomains } from './mail/directory.ts'
 import { openMailServer, SERVER_SNAPSHOTS } from './mail/index.ts'
 import { registerMailServer } from './mail/jobs.ts'
+import { Fallbacks } from './roundtrips/fallbacks.ts'
+import { Roundtrips, type RoundtripRunner } from './roundtrips/manager.ts'
 import { SendingServices } from './services/manager.ts'
 import { SettingsStore } from './settings.ts'
 import { registerChecks } from './sources/jobs-checks.ts'
 import { registerReports } from './sources/jobs-reports.ts'
 import { registerRspamd } from './sources/jobs-rspamd.ts'
 import { LiveNetwork, type NetworkTools } from './sources/network.ts'
-import { registerRoundtrip } from './sources/roundtrip.ts'
+import { runRoundtrip } from './sources/roundtrip.ts'
 import { RspamdClient } from './sources/rspamd.ts'
 import { Scheduler } from './sources/scheduler.ts'
 
@@ -40,7 +42,12 @@ export interface Relais {
 
 export const VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version
 
-export async function createRelais(config: Config, options: { network?: NetworkTools } = {}): Promise<Relais> {
+export interface Parts {
+  network?: NetworkTools
+  roundtrip?: RoundtripRunner
+}
+
+export async function createRelais(config: Config, options: Parts = {}): Promise<Relais> {
   const db = await openDb(config)
   const vault = new Vault(config.secret)
   const bus = new Bus()
@@ -87,21 +94,30 @@ export async function createRelais(config: Config, options: { network?: NetworkT
     get services() {
       return services
     },
+    get roundtrips() {
+      return roundtrips
+    },
+    get fallbacks() {
+      return fallbacks
+    },
     clients: () => clients,
   }
   const dns: DnsService = new DnsService(ctx)
   const services: SendingServices = new SendingServices(ctx)
+  const roundtrips: Roundtrips = new Roundtrips(ctx, options.roundtrip ?? runRoundtrip)
+  const fallbacks: Fallbacks = new Fallbacks(ctx)
 
   registerMailServer(ctx)
   registerRspamd(ctx)
   registerChecks(ctx)
-  registerRoundtrip(ctx)
   registerReports(ctx)
   registerHousekeeping(ctx)
   const alerts = new AlertEngine(ctx)
   alerts.register()
   await Promise.all([ctx.snapshots.load(), ctx.cursors.load(), dns.load(), alerts.install()])
   await services.load()
+  await roundtrips.load()
+  await fallbacks.load()
   const accounts = await Accounts.open(ctx)
 
   settings.onChange((group) => {
@@ -109,14 +125,16 @@ export async function createRelais(config: Config, options: { network?: NetworkT
     if (['general', 'mailcow', 'stalwart', 'rspamd'].includes(group)) {
       const before = clients.mail.kind
       clients = connect()
-      if (clients.mail.kind !== before) for (const key of SERVER_SNAPSHOTS) void ctx.snapshots.remove(key)
+      if (clients.mail.kind !== before) {
+        for (const key of SERVER_SNAPSHOTS) void ctx.snapshots.remove(key)
+        void fallbacks.load()
+      }
     }
     if (group === 'checks' && !options.network) network = new LiveNetwork(settings.get('checks').resolvers)
     if (['general', 'mailcow', 'stalwart'].includes(group))
       for (const target of ['server', 'rspamd', 'services', 'dns'] as const) ctx.scheduler.refresh(target)
     if (group === 'rspamd') ctx.scheduler.refresh('rspamd')
     if (group === 'checks') for (const target of ['services', 'dns'] as const) ctx.scheduler.refresh(target)
-    if (group === 'roundtrip') ctx.scheduler.refresh('services')
     if (group === 'reports') ctx.scheduler.refresh('reports')
   })
 

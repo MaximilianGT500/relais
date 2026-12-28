@@ -15,6 +15,7 @@ import { Empty, Loaded, Page, Section } from '../../ui/layout.tsx'
 import { CheckMark } from '../../ui/marks.tsx'
 import { complain, notify } from '../../ui/overlay.tsx'
 import { ReadOnlyHint } from '../mailboxes/access.tsx'
+import { FallbackDialog, FallbackLine } from './fallback.tsx'
 import { RouteDialog } from './form.tsx'
 import { RiskDialog, riskOf, type Risk } from './risk.tsx'
 import { TestDialog } from './test.tsx'
@@ -44,7 +45,19 @@ function Numbers({ stats }: { stats: RouteStats }) {
 
 const ROW = 'grid grid-cols-1 items-start gap-x-8 gap-y-4 border-b border-line py-4 lg:grid-cols-[minmax(0,1fr)_auto_216px]'
 
-function RouteItem({ route, editable, onEdit, onTest }: { route: RouteEntry; editable: boolean; onEdit: () => void; onTest: () => void }) {
+function RouteItem({
+  route,
+  editable,
+  onEdit,
+  onTest,
+  onFallback,
+}: {
+  route: RouteEntry
+  editable: boolean
+  onEdit: () => void
+  onTest: () => void
+  onFallback: () => void
+}) {
   const server = useServer()
   const type = serviceOfHost(route.host)
   const { tone } = wayOf(useWays(), type ?? '')
@@ -91,6 +104,7 @@ function RouteItem({ route, editable, onEdit, onTest }: { route: RouteEntry; edi
           )}
         </div>
       )}
+      <FallbackLine route={route} editable={editable} onEdit={onFallback} />
     </li>
   )
 }
@@ -134,6 +148,14 @@ function DomainItem({ domain, data, editable }: { domain: RouteDomain; data: Rou
   const own = domain.mailboxes.filter((box) => box.route !== null)
   const home = byId(domain.route)
   const chosen = [home, ...own.map((box) => byId(box.route))].filter((route) => route !== undefined)
+  const away = data.routes.find((route) => route.fallback?.move?.domains.includes(domain.name))
+  const noteOf = (address: string) => {
+    const from = data.routes.find((route) => route.fallback?.move?.mailboxes.includes(address))
+    if (from) return t`weicht von ${from.title} aus`
+    const test = data.roundtrips.find((entry) => entry.from === address)
+    const guarded = test && data.routes.find((route) => route.fallback?.auto && route.fallback.roundtrip === test.id)
+    return guarded ? t`Prüfpostfach für ${guarded.title}` : null
+  }
   const options = data.routes.map((route) => ({
     value: String(route.id),
     label: say(route.title),
@@ -167,6 +189,7 @@ function DomainItem({ domain, data, editable }: { domain: RouteDomain; data: Rou
             </span>
           </button>
           <div className="pl-[22px]">
+            {away && <p className="mt-1 text-sm text-wait">{t`Weicht gerade von ${away.title} aus`}</p>}
             <StandingNote domain={domain} chosen={chosen} />
           </div>
         </div>
@@ -186,7 +209,10 @@ function DomainItem({ domain, data, editable }: { domain: RouteDomain; data: Rou
         <ul className="pb-3 pl-[22px]">
           {domain.mailboxes.map((box) => (
             <li key={box.address} className="grid grid-cols-1 items-center gap-x-6 gap-y-1.5 py-1.5 sm:grid-cols-[minmax(0,1fr)_260px]">
-              <span className={cx('truncate text-sm', box.route === null && 'text-soft')}>{box.address}</span>
+              <span className={cx('truncate text-sm', box.route === null && 'text-soft')}>
+                {box.address}
+                {noteOf(box.address) && <span className="ml-2 text-xs text-faint">{noteOf(box.address)}</span>}
+              </span>
               {editable ? (
                 <Select
                   label={t`Versandweg für ${box.address}`}
@@ -216,6 +242,7 @@ function Content({ data, adding, setAdding }: { data: RouteOverview; adding: boo
   const admin = useAdmin()
   const [editing, setEditing] = useState<RouteEntry | null>(null)
   const [testing, setTesting] = useState<RouteEntry | null>(null)
+  const [falling, setFalling] = useState<RouteEntry | null>(null)
   if (data.at === null)
     return (
       <Empty
@@ -241,7 +268,14 @@ function Content({ data, adding, setAdding }: { data: RouteOverview; adding: boo
             </div>
           </li>
           {data.routes.map((route) => (
-            <RouteItem key={route.id} route={route} editable={editable} onEdit={() => setEditing(route)} onTest={() => setTesting(route)} />
+            <RouteItem
+              key={route.id}
+              route={route}
+              editable={editable}
+              onEdit={() => setEditing(route)}
+              onTest={() => setTesting(route)}
+              onFallback={() => setFalling(route)}
+            />
           ))}
         </ul>
       </Section>
@@ -261,6 +295,7 @@ function Content({ data, adding, setAdding }: { data: RouteOverview; adding: boo
         }}
       />
       <TestDialog route={testing} data={data} onClose={() => setTesting(null)} />
+      <FallbackDialog route={falling} data={data} onClose={() => setFalling(null)} />
     </>
   )
 }

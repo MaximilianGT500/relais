@@ -6,7 +6,7 @@ import { http, type HttpOptions } from '../lib/http.ts'
 import { Problem } from '../../shared/problem.ts'
 
 export interface Notice<T = Text> {
-  event: 'incident' | 'resolved' | 'bounces' | 'digest' | 'test'
+  event: 'incident' | 'resolved' | 'bounces' | 'digest' | 'quiet' | 'test'
   severity: Severity
   title: T
   detail: T

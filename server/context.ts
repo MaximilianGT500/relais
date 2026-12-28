@@ -10,6 +10,8 @@ import type { StalwartIngest } from './ingest/stalwart.ts'
 import type { Bus } from './lib/bus.ts'
 import type { Vault } from './lib/crypto.ts'
 import type { MailServer } from './mail/types.ts'
+import type { Fallbacks } from './roundtrips/fallbacks.ts'
+import type { Roundtrips } from './roundtrips/manager.ts'
 import type { SendingServices } from './services/manager.ts'
 import type { SettingsStore } from './settings.ts'
 import type { NetworkTools } from './sources/network.ts'
@@ -36,6 +38,8 @@ export interface Context {
   stalwart: StalwartIngest
   sending: ServiceIngest
   services: SendingServices
+  roundtrips: Roundtrips
+  fallbacks: Fallbacks
   scheduler: Scheduler
   network: NetworkTools
   dns: DnsService

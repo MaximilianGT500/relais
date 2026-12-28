@@ -29,6 +29,7 @@ import { receiveStalwart } from '../mail/jobs-stalwart.ts'
 import { refreshBans, refreshQuarantine, refreshQueue } from '../mail/jobs.ts'
 import type { QuarantineAction, QueueAction } from '../mail/types.ts'
 import { HookRefused } from '../services/driver.ts'
+import { roundtripApi } from './roundtrips.ts'
 import { sendingApi } from './sending.ts'
 import type { SettingsGroup } from '../../shared/settings.ts'
 import { isLanguage, LANGUAGE_IDS, m, unpackText, type Text } from '../../shared/speech.ts'
@@ -64,9 +65,9 @@ const SETTINGS_TITLES: Record<SettingsGroup, string> = {
   rspamd: 'Rspamd',
   checks: m`DNS und Blocklisten`,
   reports: m`DMARC-Postfach`,
-  roundtrip: m`Testnachricht`,
   privacy: m`Daten und Speicher`,
   digest: m`Tagesbericht`,
+  quiet: m`Ruhezeit`,
 }
 
 const name = z
@@ -478,6 +479,7 @@ export function createApp(ctx: Context, accounts: Accounts, alerts: AlertEngine,
 
   api.route('/', sendingApi(ctx, audit))
   api.route('/', manageApi(ctx, audit))
+  api.route('/', roundtripApi(ctx, audit))
 
   api.post('/domains/check', async (c) => {
     const input = await body(c, z.object({ domain: z.string().max(253).optional() }))
@@ -719,11 +721,6 @@ export function createApp(ctx: Context, accounts: Accounts, alerts: AlertEngine,
         const status = await ctx.scheduler.trigger('reports.mailbox')
         if (status?.lastError) throw new Problem(status.lastError)
         return c.json({ message: status?.note ?? m`Postfach gelesen` })
-      }
-      case 'roundtrip': {
-        const status = await ctx.scheduler.trigger('services.roundtrip')
-        if (status?.lastError) throw new Problem(status.lastError)
-        return c.json({ message: status?.note ?? m`Die Testnachricht ist angekommen` })
       }
       default:
         return c.json({ error: m`Unbekanntes Ziel` }, 404)

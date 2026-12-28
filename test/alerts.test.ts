@@ -4,7 +4,9 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import type { QueueItem } from '../shared/types.ts'
+import type { Status } from '../shared/status.ts'
 import { unpackText } from '../shared/speech.ts'
+import { isQuiet } from '../server/alerts/engine.ts'
 import { german, openRelais } from './helpers.ts'
 
 const MINUTE = 60_000
@@ -275,4 +277,95 @@ test('der Tagesbericht kommt in der eingestellten Sprache und nur an die gewähl
   assert.equal(title, 'Rapport quotidien')
   assert.equal(detail, '1 alerte encore ouverte.')
   assert.equal(fields.at(-1).value, '80 messages en attente')
+})
+
+test('in der Ruhezeit kommt nur Kritisches durch, der Rest gebündelt danach', async (t) => {
+  const relais = await openRelais()
+  t.after(() => relais.close())
+  const { received, url } = await receiver(t)
+  const { ctx, alerts } = relais
+  await alerts.saveChannel(null, { type: 'webhook', name: 'Test', enabled: true, digest: false, config: { url } })
+  await ctx.settings.update('quiet', { enabled: true, from: 22, to: 7 })
+  await alerts.updateRule('source_down', { enabled: false })
+  const night = new Date()
+  night.setHours(23, 0, 0, 0)
+  const at = (minutes: number) => night.getTime() + minutes * MINUTE
+  const evaluate = async (minutes: number, length: number) => {
+    await ctx.snapshots.put('queue', queueOf(length, at(minutes)), at(minutes))
+    await alerts.evaluate(at(minutes))
+  }
+  await evaluate(0, 80)
+  await evaluate(1, 0)
+  await evaluate(10, 0)
+  await evaluate(60, 90)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(received.length, 0)
+
+  await alerts.updateRule('queue_size', { severity: 'critical' })
+  await evaluate(120, 95)
+  await until(() => received.length > 0)
+  assert.deepEqual([received.length, received[0]!.body.title, received[0]!.body.severity], [1, '95 Nachrichten warten', 'critical'])
+
+  await evaluate(8 * 60, 95)
+  await until(() => received.length > 1)
+  const { body } = received[1]!
+  assert.deepEqual([body.event, body.title, body.severity], ['quiet', 'Ruhezeit: 2 Meldungen', 'warning'])
+  assert.deepEqual(body.fields, [
+    { name: '80 Nachrichten warten', value: 'Von 23:00 bis 23:10 Uhr, behoben' },
+    { name: '90 Nachrichten warten', value: 'Seit 00:00 Uhr' },
+  ])
+  await evaluate(8 * 60 + 1, 95)
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  assert.equal(received.length, 2)
+})
+
+test('die Ruhezeit gilt über Mitternacht und auch innerhalb eines Tages', () => {
+  const hour = (value: number) => new Date(2026, 11, 28, value, 30).getTime()
+  const quiet = (from: number, to: number, at: number) => isQuiet({ enabled: true, from, to }, hour(at))
+  assert.deepEqual([quiet(22, 7, 23), quiet(22, 7, 3), quiet(22, 7, 7), quiet(22, 7, 12)], [true, true, false, false])
+  assert.deepEqual([quiet(12, 14, 13), quiet(12, 14, 14), quiet(8, 8, 8)], [true, false, false])
+  assert.equal(isQuiet({ enabled: false, from: 0, to: 23 }, hour(3)), false)
+})
+
+test('nimmt ein Versandweg nichts mehr an, meldet Relais das auch ohne Testnachricht', async (t) => {
+  const relais = await openRelais()
+  t.after(() => relais.close())
+  const { ctx, alerts } = relais
+  await ctx.snapshots.put('routes', [{ id: 1, host: 'smtp.tem.scaleway.com', port: 587, user: '', active: true }])
+  const add = async (status: Status, category: string | null, relay: string | null, response: string) => {
+    const message = await ctx.ledger.createMessage({ source: 'server', direction: 'out', status, first_at: Date.now() })
+    await ctx.ledger.createDelivery({
+      message,
+      rcpt: 'lea@example.net',
+      source: 'server',
+      direction: 'out',
+      status,
+      provider: 'other',
+      relay_host: relay,
+      category,
+      kind: null,
+      response,
+      first_at: Date.now(),
+      last_at: Date.now(),
+    })
+  }
+  const found = async () => {
+    await alerts.evaluate()
+    return (
+      await ctx.db.all<{ title: string; detail: string }>(
+        "SELECT title, detail FROM incidents WHERE rule = 'route_down' AND calm_since IS NULL",
+      )
+    ).map((row) => [german(unpackText(row.title)), german(unpackText(row.detail))])
+  }
+  await add('bounced', 'mailbox_unknown', 'smtp.tem.scaleway.com', '550 5.1.1 unbekannt')
+  await add('deferred', 'connection', null, 'connect to smtp.tem.scaleway.com[192.0.2.4]:587: Connection refused')
+  await add('deferred', 'connection', null, 'connect to mx.example.net[192.0.2.9]:25: Connection refused')
+  await add('deferred', 'login_failed', 'smtp.tem.scaleway.com', '535 5.7.8 abgelehnt')
+  assert.deepEqual(await found(), [])
+  await add('deferred', 'connection', null, 'connect to smtp.tem.scaleway.com[192.0.2.4]:587: Connection refused')
+  const [[title, detail] = []] = await found()
+  assert.equal(title, 'Scaleway TEM nimmt keine Nachrichten an')
+  assert.match(detail!, /^3 Nachrichten in 30 Minuten, keine kam durch. Grund: /)
+  await add('delivered', null, 'smtp.tem.scaleway.com', '250 ok')
+  assert.deepEqual(await found(), [])
 })

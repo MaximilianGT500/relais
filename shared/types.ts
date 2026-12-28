@@ -1,6 +1,7 @@
 import type { FailureCategory, FailureKind } from './failures.ts'
 import type { RecordEdit } from './records.ts'
 import type { ServiceType } from './services.ts'
+import type { SecretState } from './settings.ts'
 import { type Language, type Text } from './speech.ts'
 import type { Direction, ScanAction, Source, Status } from './status.ts'
 
@@ -402,6 +403,89 @@ export interface RoundtripRun {
   dkim: string | null
   dmarc: string | null
   error: Text | null
+  ref: string
+  fault: RoundtripFault | null
+  spam: boolean
+  lateMs: number | null
+  control: boolean | null
+}
+
+export type RoundtripFault = 'send' | 'missing' | 'receive'
+
+export interface RoundtripAccess {
+  minutes: number
+  seconds: number
+  smtpHost: string
+  smtpPort: number
+  smtpSecure: boolean
+  smtpUser: string
+  from: string
+  to: string
+  imapHost: string
+  imapPort: number
+  imapSecure: boolean
+  imapUser: string
+  insecure: boolean
+}
+
+export interface RoundtripItem {
+  id: number
+  name: string
+  enabled: boolean
+  config: RoundtripAccess & { smtpPassword: SecretState; imapPassword: SecretState }
+  last: RoundtripRun | null
+}
+
+export interface RoundtripWatch {
+  id: number
+  name: string
+  enabled: boolean
+  from: string
+  to: string
+  minutes: number
+  seconds: number
+  running: boolean
+  nextAt: number | null
+  route: Text | null
+  runs: RoundtripRun[]
+}
+
+export interface FallbackConfig {
+  target: number
+  auto: boolean
+  roundtrip: number | null
+  control: number | null
+  fails: number
+  slow: boolean
+  back: 'auto' | 'hand'
+  goods: number
+  minutes: number
+}
+
+export interface FallbackMove {
+  at: number
+  by: 'auto' | 'hand'
+  actor: string
+  reason: Text | null
+  target: Text
+  domains: string[]
+  mailboxes: string[]
+}
+
+export interface FallbackStay {
+  name: string
+  reason: Text
+}
+
+export interface FallbackItem extends FallbackConfig {
+  title: Text
+  move: FallbackMove | null
+  down: Text | null
+  blocked: Text | null
+  stays: FallbackStay[]
+  problem: Text | null
+  bad: number
+  good: number
 }
 
 export interface Point {

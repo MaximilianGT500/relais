@@ -25,9 +25,12 @@ const ROLES: { value: Role; label: string; hint: string }[] = [
   { value: 'viewer', label: t`Lesen`, hint: t`Sieht alles, ändert nichts` },
 ]
 
+const HOURS = Array.from({ length: 24 }, (_, hour) => ({ value: String(hour), label: time(new Date(2026, 0, 1, hour).getTime()) }))
+
 export function NoticesPanel({ data }: { data: SettingsOverview }) {
   const general = useDraft('general', data.settings)
   const digest = useDraft('digest', data.settings)
+  const quiet = useDraft('quiet', data.settings)
   return (
     <Panel title={t`Benachrichtigungen`} text={t`Wohin Alarme gehen, stellst du unter „Alarme“ bei den Kanälen ein.`}>
       <div className="grid gap-10">
@@ -55,13 +58,19 @@ export function NoticesPanel({ data }: { data: SettingsOverview }) {
             label={t`Tagesbericht`}
             hint={t`Geht an alle Kanäle, bei denen der Tagesbericht eingeschaltet ist.`}
           />
-          <ChoiceRow
-            draft={digest}
-            name="hour"
-            label={t`Uhrzeit`}
-            parse={Number}
-            options={Array.from({ length: 24 }, (_, hour) => ({ value: String(hour), label: time(new Date(2026, 0, 1, hour).getTime()) }))}
+          <ChoiceRow draft={digest} name="hour" label={t`Uhrzeit`} parse={Number} options={HOURS} />
+        </Form>
+        <Form draft={quiet}>
+          <SwitchRow
+            draft={quiet}
+            name="enabled"
+            label={t`Ruhezeit`}
+            hint={t`In dieser Zeit kommen nur kritische Alarme durch. Alles andere schickt Relais danach gesammelt.`}
           />
+          <div className="flex flex-wrap gap-x-8 gap-y-5">
+            <ChoiceRow draft={quiet} name="from" label={t`Von`} parse={Number} options={HOURS} />
+            <ChoiceRow draft={quiet} name="to" label={t`Bis`} parse={Number} options={HOURS} />
+          </div>
         </Form>
       </div>
     </Panel>

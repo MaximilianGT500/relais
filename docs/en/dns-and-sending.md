@@ -59,6 +59,28 @@ A sending route decides which server sends the messages of a domain or a mailbox
 
 Mailcow always connects to a sending route over STARTTLS. Port 465 therefore does not work, use 587.
 
+### Fallback route
+
+If a service accepts nothing any more or takes forever, Relais can move the domains and mailboxes of that sending route to another one, for example from Scaleway TEM to Brevo or to your own server. This is off until you set it up under **Sending routes**, and it works with Mailcow and Stalwart.
+
+**By hand** it is enough to choose the fallback route. **Fall back now** switches, **Switch back** undoes it.
+
+**By itself** Relais switches if you link a [test message](connect.md#test-messages) to the sending route:
+
+1. Create a separate mailbox on your mail server that nobody else writes from, and a test message with this sender. The target must be at another provider.
+2. Select it for the fallback route. Relais firmly assigns the mailbox to the watched sending route and never moves it. Only that way it notices when the route works again.
+3. Decide after how many failures in a row Relais switches, and whether it goes back by itself. The defaults are three failures, back after three test messages on time and after one hour at the earliest.
+
+What Relais pays attention to:
+
+- **If the fallback route does not know a domain** or has not verified it, the domain stays where it is and Relais reports it. Once you have fixed that, it moves along at the next failure. Relais can only check this for [connected sending services](connect.md#sending-services).
+- **If the target is at fault**, Relais switches nothing. An error while fetching never counts as an outage. A cross-check makes it safer, meaning a second test message to the same target over a different route: if that one does not arrive either, everything stays as it is.
+- **If the fallback route is having problems itself** or is turned off, everything stays in place as well, and you get a critical alert.
+- **Every switch** raises an alert and appears in the change history. Assignments you change yourself in the meantime are left alone when switching back.
+- **Messages in your queue** are retried by the mail server right after switching. Relais does not bring back what the service has already accepted.
+
+SPF has to allow both routes before you need them. Relais checks this under **Domains** as soon as the fallback route is set up.
+
 ## Looking up recipients
 
 On the page **Recipients** you search for an address and see what arrived there, what failed and which suppression list it is on. Without a search, the list shows all addresses with errors, also as CSV for cleaning up your mailing list. If someone is wrongly on a suppression list, you take them off there with one click.

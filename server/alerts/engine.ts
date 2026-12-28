@@ -1,5 +1,7 @@
 import { FAILURES, type FailureCategory } from '../../shared/failures.ts'
 import { PROVIDERS } from '../../shared/providers.ts'
+import { judge } from '../../shared/roundtrips.ts'
+import { routeTitle } from '../../shared/routes.ts'
 import { m, packText, unpackText, type Text } from '../../shared/speech.ts'
 import type { ChannelItem, ChannelType, IncidentItem, RuleItem, Severity } from '../../shared/types.ts'
 import type { Context } from '../context.ts'
@@ -7,6 +9,7 @@ import { duration, joined, percent, plural } from '../lib/format.ts'
 import { InputError, describeError } from '../lib/http.ts'
 import { logger } from '../lib/log.ts'
 import { speechOf } from '../lib/speech.ts'
+import type { Settings } from '../settings.ts'
 import { failureCategories, totals } from '../stats.ts'
 import { CHANNELS, deliver, isChannelType, spoken, type ChannelConfig, type Notice } from './channels.ts'
 import { RULES, ruleByType, type Finding, type RuleDefinition } from './rules.ts'
@@ -15,6 +18,7 @@ const log = logger(m`alarm`)
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 const CALM = 5 * MINUTE
+const HELD = { key: 'alerts.held', most: 300, shown: 15 }
 
 interface RuleRow {
   type: string
@@ -53,6 +57,41 @@ interface IncidentRow {
   ack_by: string | null
 }
 
+interface Held {
+  channels: number[]
+  incident: number | null
+  notice: Notice
+}
+
+export function isQuiet({ enabled, from, to }: Settings['quiet'], at: number): boolean {
+  if (!enabled || from === to) return false
+  const hour = new Date(at).getHours()
+  return from < to ? hour >= from && hour < to : hour >= from || hour < to
+}
+
+function condense(held: Held[]): { count: number; fields: [Text, Text][] } {
+  const rows = new Map<string, { title: Text; opened: number | null; resolved: number | null }>()
+  held.forEach(({ incident, notice }, index) => {
+    const key = incident === null ? `single ${index}` : `incident ${incident}`
+    const known = rows.get(key)
+    if (notice.event === 'resolved')
+      rows.set(key, { title: known?.title ?? notice.title, opened: known?.opened ?? null, resolved: notice.at })
+    else rows.set(key, { title: notice.title, opened: known?.opened ?? notice.at, resolved: null })
+  })
+  const clock = (at: number): Text => ({ at, form: 'time' })
+  const lines = [...rows.values()].map(({ title, opened, resolved }): [Text, Text] => [
+    title,
+    opened === null
+      ? clock(resolved!)
+      : resolved === null
+        ? m`Seit ${clock(opened)} Uhr`
+        : m`Von ${clock(opened)} bis ${clock(resolved)} Uhr, behoben`,
+  ])
+  const more = lines.length - HELD.shown
+  const rest: [Text, Text][] = more > 0 ? [[m`Außerdem`, plural(more, m`weitere Meldung`, m`weitere Meldungen`)]] : []
+  return { count: lines.length, fields: [...lines.slice(0, HELD.shown), ...rest] }
+}
+
 export function toIncident(row: IncidentRow): IncidentItem {
   return {
     id: row.id,
@@ -79,6 +118,7 @@ export class AlertEngine {
   readonly #ctx: Context
   #bounces: { id: number; rcpt: string; category: string; provider: string }[] = []
   #flush: NodeJS.Timeout | null = null
+  #held: Held[] | null = null
 
   constructor(ctx: Context) {
     this.#ctx = ctx
@@ -191,6 +231,7 @@ export class AlertEngine {
       }
       if (findings) opened += await this.#apply(row, findings, now)
     }
+    await this.#deliverHeld(now)
     const open = (await this.#ctx.db.value<number>('SELECT count(*) FROM incidents WHERE resolved_at IS NULL')) ?? 0
     return opened > 0
       ? opened === 1
@@ -275,7 +316,48 @@ export class AlertEngine {
   }
 
   #dispatch(channels: number[], notice: Notice, incident: number | null = null) {
+    if (notice.severity !== 'critical' && isQuiet(this.#ctx.settings.get('quiet'), notice.at)) {
+      void this.#hold({ channels, incident, notice }).catch((error) => log.error(m`Meldung ließ sich nicht aufheben`, error))
+      return
+    }
     void this.send(channels, notice, incident).catch((error) => log.error(m`Benachrichtigung ließ sich nicht verschicken`, error))
+  }
+
+  async #hold(entry: Held) {
+    if (entry.channels.length === 0) return
+    this.#held = [...this.#waiting(), entry].slice(-HELD.most)
+    await this.#ctx.cursors.set(HELD.key, this.#held)
+  }
+
+  #waiting(): Held[] {
+    this.#held ??= this.#ctx.cursors.get<Held[]>(HELD.key) ?? []
+    return this.#held
+  }
+
+  async #deliverHeld(now: number) {
+    const quiet = this.#ctx.settings.get('quiet')
+    const held = this.#waiting()
+    if (held.length === 0 || isQuiet(quiet, now)) return
+    this.#held = []
+    await this.#ctx.cursors.remove(HELD.key)
+    for (const id of new Set(held.flatMap((entry) => entry.channels))) {
+      const own = held.filter((entry) => entry.channels.includes(id))
+      const [first] = own
+      const { count, fields } = condense(own)
+      const notice: Notice =
+        own.length === 1
+          ? first!.notice
+          : {
+              event: 'quiet',
+              severity: own.some((entry) => entry.notice.severity === 'warning') ? 'warning' : 'info',
+              title: m`Ruhezeit: ${plural(count, m`Meldung`, m`Meldungen`)}`,
+              detail: m`Das ist seit ${{ at: first!.notice.at, form: 'time' }} Uhr passiert.`,
+              fields,
+              link: this.#link('/alarme'),
+              at: now,
+            }
+      void this.send([id], notice).catch((error) => log.error(m`Benachrichtigung ließ sich nicht verschicken`, error))
+    }
   }
 
   #link(path: string | null): string | null {
@@ -470,6 +552,22 @@ export class AlertEngine {
         m`Häufigste Gründe`,
         joined(causes.map((cause) => m`${FAILURES[cause.category as FailureCategory]?.title ?? cause.category} (${cause.count})`)),
       ])
+    const tests = this.#ctx.roundtrips.all().flatMap(({ id, name, enabled, config }) => {
+      const runs = this.#ctx.roundtrips.runs(id).filter((run) => run.at >= now - DAY)
+      if (!enabled || runs.length === 0) return []
+      const good = runs.filter((run) => judge(run, { seconds: config.seconds }) === 'good')
+      const mean = good.reduce((sum, run) => sum + (run.deliverMs ?? 0), 0) / good.length
+      return [
+        good.length > 0
+          ? m`${name}: ${good.length} von ${runs.length} pünktlich, im Schnitt nach ${duration(mean)}`
+          : m`${name}: ${good.length} von ${runs.length} pünktlich`,
+      ]
+    })
+    if (tests.length > 0) fields.push([m`Testnachrichten`, joined(tests, '\n')])
+    const moves = this.#ctx.fallbacks
+      .known()
+      .flatMap(({ route, item }) => (item.move ? [m`${routeTitle(route.host)} weicht auf ${item.move.target} aus`] : []))
+    if (moves.length > 0) fields.push([m`Ausweichwege`, joined(moves, '\n')])
     if (open.length > 0)
       fields.push([
         m`Offene Alarme`,

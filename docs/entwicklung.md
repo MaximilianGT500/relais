@@ -45,6 +45,7 @@ server/    Node-Server: Abfragen, Auswertung, Alarme, Schnittstelle
   db/        SQLite und PostgreSQL hinter einer gemeinsamen Schnittstelle
   dns/       DNS-Anbieter
   mail/      Mailcow und Stalwart
+  roundtrips/ Testnachrichten und Ausweichwege
   services/  Versanddienste wie Amazon SES, Brevo und Scaleway TEM
 shared/    Typen und Texte für Server und Oberfläche
   languages/ Übersetzungen

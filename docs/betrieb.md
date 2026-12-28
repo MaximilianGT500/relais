@@ -186,6 +186,9 @@ curl -H 'Authorization: Bearer rl_dein-token' https://relais.example.com/api/ove
 | `relais_service_up`, `relais_certificate_expiry_seconds`        | Ob ein Dienst antwortet und wie lange sein Zertifikat noch gilt        |
 | `relais_sending_used`, `relais_sending_quota`                   | Verbrauch und Kontingent je Versanddienst                              |
 | `relais_sending_bounce_ratio`, `relais_sending_complaint_ratio` | Bounce- und Beschwerderate, soweit der Dienst sie nennt                |
+| `relais_roundtrip_up`, `relais_roundtrip_seconds`               | Ob die letzte Testnachricht pünktlich ankam und wie lange sie brauchte |
+| `relais_roundtrip_spam`                                         | Ob die letzte Testnachricht im Spam-Ordner landete                     |
+| `relais_route_fallback`                                         | Ob ein Versandweg gerade auf seinen Ausweichweg umgestellt ist         |
 | `relais_incidents_open`                                         | Offene Alarme je Stufe                                                 |
 | `relais_source_up`                                              | Ob eine Datenquelle liefert                                            |
 

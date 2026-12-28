@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { ZoneStore } from './dns.ts'
 import { createKey, DemoMailcow } from './mailcow.ts'
 import type { Dice } from './random.ts'
-import { ADDRESSES, DEMO_KEY, HOSTNAME } from './world.ts'
+import { ADDRESSES, DEMO_KEY, DOMAINS, HOSTNAME, MAILBOXES, PROBE_BOX } from './world.ts'
 
 export const SCALEWAY_SELECTOR = 'b7d1f2c0-4e5a-4c1b-9f27-2a6f0c9d8e31'
 
@@ -14,11 +14,12 @@ export interface DemoIdentity {
 }
 
 export function createMailcow(): DemoMailcow {
-  const mailcow = new DemoMailcow(DEMO_KEY, {
+  const keys = {
     'emi.example': createKey(2048),
     'mia-studio.example': createKey(2048),
     'lea-shop.example': createKey(1024),
-  })
+  }
+  const mailcow = new DemoMailcow(DEMO_KEY, keys, DOMAINS, [...MAILBOXES, PROBE_BOX])
   mailcow.alias('dmarc@emi.example', 'emi@emi.example', 'DMARC-Berichte')
   mailcow.alias('tlsrpt@emi.example', 'emi@emi.example', 'TLS-Berichte')
   mailcow.alias('postmaster@emi.example', 'emi@emi.example,emily@emi.example')
@@ -33,6 +34,7 @@ export function createMailcow(): DemoMailcow {
   mailcow.relay('[smtp-relay.brevo.com]:587', 'emi@emi.example', 'demo-smtp-schluessel')
   mailcow.box('newsletter@lea-shop.example')!.attributes.relayhost = '1'
   mailcow.box('rechnung@mia-studio.example')!.attributes.relayhost = '2'
+  mailcow.box(PROBE_BOX.address)!.attributes.relayhost = '2'
   mailcow.mtaSts.set('emi.example', { mode: 'enforce', mx: HOSTNAME, max_age: '604800' })
   mailcow.mtaSts.set('mia-studio.example', { mode: 'testing', mx: HOSTNAME, max_age: '86400' })
   return mailcow

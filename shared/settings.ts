@@ -31,25 +31,9 @@ export interface PublicSettings {
     archive: string
     insecure: boolean
   }
-  roundtrip: {
-    enabled: boolean
-    minutes: number
-    smtpHost: string
-    smtpPort: number
-    smtpSecure: boolean
-    smtpUser: string
-    smtpPassword: SecretState
-    from: string
-    to: string
-    imapHost: string
-    imapPort: number
-    imapSecure: boolean
-    imapUser: string
-    imapPassword: SecretState
-    insecure: boolean
-  }
   privacy: { keepSubjects: boolean; keepLogs: boolean; messageDays: number; rejectDays: number; logDays: number; statDays: number }
   digest: { enabled: boolean; hour: number }
+  quiet: { enabled: boolean; from: number; to: number }
 }
 
 export type SettingsGroup = keyof PublicSettings

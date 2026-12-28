@@ -2,6 +2,7 @@ export type Row = Record<string, any>
 
 const DEFAULTS: Record<string, Row> = {
   dns_accounts: { last_ok_at: null, last_error: null, last_error_at: null },
+  fallbacks: { move: null },
 }
 
 const plain = (value: unknown) => (typeof value === 'boolean' ? Number(value) : (value ?? null))

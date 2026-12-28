@@ -1,4 +1,5 @@
 import type { FailureKind } from '../../shared/failures.ts'
+import { addressOf } from '../../shared/roundtrips.ts'
 import { routeTitle, serviceOfHost } from '../../shared/routes.ts'
 import { splitWay, type ServiceType } from '../../shared/services.ts'
 import { m } from '../../shared/speech.ts'
@@ -26,7 +27,7 @@ import type {
   QuarantineItem,
   QueueItem,
   Range,
-  RoundtripRun,
+  RoundtripWatch,
   ScanDetail,
   ScanItem,
   TlsReportItem,
@@ -726,6 +727,7 @@ export async function routeOverview(ctx: Context): Promise<RouteOverview> {
       title: routeTitle(route.host),
       domains: domains.filter((domain) => domain.route === route.id).map((domain) => domain.name),
       mailboxes: mailboxes.filter((mailbox) => mailbox.route === route.id).map((mailbox) => mailbox.address),
+      fallback: ctx.fallbacks.item(route.id),
       stats: await count(`relay_host = ? AND last_at >= ? AND direction = 'out'`, [route.host, since]),
     })),
   )
@@ -756,6 +758,9 @@ export async function routeOverview(ctx: Context): Promise<RouteOverview> {
       .active()
       .filter((service) => service.driver.smtpLogin)
       .map(({ id, type, name, config }) => ({ id, type, name, region: config.region || null })),
+    roundtrips: ctx.roundtrips
+      .all()
+      .map(({ id, name, enabled, config }) => ({ id, name, enabled, from: addressOf(config.from), to: addressOf(config.to) })),
   }
 }
 
@@ -779,6 +784,21 @@ export async function loginFailures(db: Db, range: Range): Promise<LoginFailures
   }
 }
 
+export const roundtripsWatched = (ctx: Context): RoundtripWatch[] =>
+  ctx.roundtrips.all().map(({ id, name, enabled, config }) => ({
+    id,
+    name,
+    enabled,
+    from: addressOf(config.from),
+    to: addressOf(config.to),
+    minutes: config.minutes,
+    seconds: config.seconds,
+    running: ctx.roundtrips.isRunning(id),
+    nextAt: ctx.roundtrips.nextAt(id),
+    route: ctx.fallbacks.titleOfRoundtrip(id),
+    runs: ctx.roundtrips.runs(id),
+  }))
+
 export async function serviceOverview(ctx: Context): Promise<ServiceOverview> {
   const now = Date.now()
   const since = now - DAY
@@ -796,7 +816,6 @@ export async function serviceOverview(ctx: Context): Promise<ServiceOverview> {
     { hour: HOUR, from: now - 30 * DAY },
   )
   const probes = ctx.snapshots.get<ProbeResult[]>('probes')
-  const roundtrip = ctx.snapshots.data<RoundtripRun[]>('roundtrip') ?? []
   return {
     at: probes?.at ?? null,
     since,
@@ -812,8 +831,7 @@ export async function serviceOverview(ctx: Context): Promise<ServiceOverview> {
     host: ctx.snapshots.get('host'),
     containers: ctx.snapshots.get('containers'),
     bans: ctx.snapshots.get('bans'),
-    roundtrip,
-    roundtripEnabled: ctx.settings.get('roundtrip').enabled || roundtrip.length > 0,
+    roundtrips: roundtripsWatched(ctx),
     disk: await ctx.gauges.series('host.disk', '', now - 30 * DAY, now, DAY / 2),
     sources: ctx.scheduler.status(),
   }

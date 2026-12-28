@@ -3,7 +3,7 @@ import { HTTPException } from 'hono/http-exception'
 import { ZodError } from 'zod'
 import { Problem, textOf } from '@shared/problem.ts'
 import type { ServiceType } from '@shared/services.ts'
-import { m } from '@shared/speech.ts'
+import { m, unpackText } from '@shared/speech.ts'
 import type { AuditItem, DeliveryItem, DomainChange, ProbeResult } from '@shared/types.ts'
 import type {
   DomainOverview,
@@ -16,12 +16,15 @@ import type {
 } from '@shared/views.ts'
 import { failure, range, Refused, type Audit, type Env } from '../../server/api/common.ts'
 import { manageApi } from '../../server/api/manage.ts'
+import { roundtripsWatched } from '../../server/api/queries.ts'
+import { roundtripApi } from '../../server/api/roundtrips.ts'
 import { sendingApi, sendingDetail, sendingOverview } from '../../server/api/sending.ts'
 import type { Context } from '../../server/context.ts'
 import { cloudflareApi, hetznerApi } from '../../server/demo/dns.ts'
 import { createKey } from '../../server/demo/mailcow.ts'
 import { DemoNetwork } from '../../server/demo/network.ts'
 import { Dice } from '../../server/demo/random.ts'
+import { demoRunner, fillRoundtrips } from '../../server/demo/roundtrips.ts'
 import { serviceApis } from '../../server/demo/services.ts'
 import { DEMO_KEY, DEMO_TOKEN } from '../../server/demo/world.ts'
 import { createMailcow, createZones, SCALEWAY_SELECTOR } from '../../server/demo/zones.ts'
@@ -29,8 +32,11 @@ import { DnsService } from '../../server/dns/service.ts'
 import { problemsOf } from '../../server/lib/validation.ts'
 import { refreshDirectory } from '../../server/mail/directory.ts'
 import { MailcowClient } from '../../server/mail/mailcow.ts'
+import { Fallbacks } from '../../server/roundtrips/fallbacks.ts'
+import { Roundtrips } from '../../server/roundtrips/manager.ts'
 import { SendingServices } from '../../server/services/manager.ts'
 import { checkDomain, checkDomains } from '../../server/sources/jobs-checks.ts'
+import type { Job } from '../../server/sources/scheduler.ts'
 import * as data from './data.ts'
 import { createHash } from './shims/crypto.ts'
 import { serve } from './shims/http.ts'
@@ -82,11 +88,32 @@ function createStore() {
 }
 
 function createScheduler() {
-  let jobs: string[] = []
+  const jobs = new Map<string, { job: Job; at: number }>()
+  const statusOf = ({ job, at }: { job: Job; at: number }) => {
+    const every = job.every()
+    return {
+      id: job.id,
+      enabled: every !== null,
+      ok: true,
+      lastOkAt: Date.now(),
+      lastError: null,
+      lastErrorAt: null,
+      nextAt: every && at + Math.ceil((Date.now() - at) / every) * every,
+    }
+  }
   return {
-    add: ({ id }: { id: string }) => void jobs.push(id),
-    remove: (prefix: string) => void (jobs = jobs.filter((id) => !id.startsWith(prefix))),
-    status: () => jobs.map((id) => ({ id, enabled: true, ok: true, lastOkAt: Date.now(), lastError: null, lastErrorAt: null })),
+    add: (job: Job) => void jobs.set(job.id, { job, at: Date.now() - 4 * 60_000 }),
+    remove: (prefix: string) => [...jobs.keys()].forEach((id) => id.startsWith(prefix) && jobs.delete(id)),
+    drop: (id: string) => void jobs.delete(id),
+    status: () => [...jobs.values()].map(statusOf),
+    trigger: async (id: string) => {
+      const found = jobs.get(id)
+      if (!found) return null
+      if (found.job.every() === null) return statusOf(found)
+      const note = await found.job.run(AbortSignal.timeout(60_000))
+      jobs.set(id, { ...found, at: Date.now() })
+      return { ...statusOf(jobs.get(id)!), note }
+    },
   }
 }
 
@@ -146,7 +173,12 @@ async function open() {
     clients: () => ({ mail: client }),
   }
   const ctx = parts as unknown as Context
-  Object.assign(parts, { dns: new DnsService(ctx), services: new SendingServices(ctx) })
+  Object.assign(parts, {
+    dns: new DnsService(ctx),
+    services: new SendingServices(ctx),
+    roundtrips: new Roundtrips(ctx, demoRunner()),
+    fallbacks: new Fallbacks(ctx),
+  })
 
   const spki = createHash('sha256').update(mailcow.keys['emi.example']!.pubkey, 'base64').digest('hex')
   const outcome = await network.probe({ host: 'mail.emi.example', port: 25, greeting: 'smtp', security: 'starttls' })
@@ -171,6 +203,7 @@ async function open() {
   await ctx.dns.save(null, { provider: 'cloudflare', name: 'Cloudflare', config: { token: DEMO_TOKEN } }, `${HERE}/cloudflare`)
   await ctx.dns.save(null, { provider: 'hetzner', name: 'Hetzner', config: { token: DEMO_TOKEN } }, `${HERE}/hetzner`)
   await checkDomains(ctx)
+  await fillRoundtrips(ctx, Date.now())
 
   const log: AuditItem[] = []
   const audit: Audit = async (_, action, detail) =>
@@ -201,16 +234,22 @@ async function open() {
   })
   api.route('/', sendingApi(ctx, audit))
   api.route('/', manageApi(ctx, audit))
+  api.route('/', roundtripApi(ctx, audit))
   api.onError((error, c) => {
     if (error instanceof ZodError) return c.json(failure(problemsOf(error)[0]?.text ?? m`Ungültige Eingabe`), 400)
     if (error instanceof Refused) return c.json(failure(error.text), error.status)
     if (error instanceof HTTPException) return c.json({ error: error.message }, error.status)
     return c.json(failure(textOf(error)), error instanceof Problem ? 400 : 502)
   })
-  return { api, ctx, audit: log }
+  const history = async () => {
+    const own = await ctx.db.all<AuditItem & { action: string; detail: string }>('SELECT * FROM audit')
+    const told = own.map((entry) => ({ ...entry, action: unpackText(entry.action), detail: unpackText(entry.detail) }))
+    return [...log, ...told].sort((a, b) => b.at - a.at)
+  }
+  return { api, ctx, history, watched: () => roundtripsWatched(ctx) }
 }
 
 let running: ReturnType<typeof open> | null = null
 export const backend = () => (running ??= open())
 
-export const isLive = (path: string) => /^(domains|dns|mailboxes|aliases|routes|assignments|sending)(\/|$)/.test(path)
+export const isLive = (path: string) => /^(domains|dns|mailboxes|aliases|routes|assignments|roundtrips|sending)(\/|$)/.test(path)

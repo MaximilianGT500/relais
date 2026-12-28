@@ -267,7 +267,28 @@ test('Postfächer, Aliasse und Versandwege lassen sich in Stalwart ändern', asy
   assert.deepEqual(rules(), ['is_local_domain(rcpt_domain)', "sender == 'mia@example.com'", "sender_domain == 'example.com'"])
   const routes = (await admin.ask('GET', '/api/routes')).body as unknown as RouteOverview
   assert.deepEqual([routes.routes[0]!.domains, routes.routes[0]!.mailboxes], [['example.com'], ['mia@example.com']])
+
+  const other = (await save('POST', '/routes', { preset: 'custom', host: 'smtp.example.org', port: 587, user: 'emi', password: 'geheim' }))
+    .body.id
+  assert.equal((await save('PUT', `/routes/${route}/fallback`, { target: other, auto: false })).status, 200)
+  const users = async () =>
+    ((await admin.ask('GET', '/api/routes')).body as unknown as RouteOverview).routes.map((entry) => [
+      entry.host,
+      entry.domains,
+      entry.mailboxes,
+    ])
+  assert.equal((await save('POST', `/routes/${route}/fallback/switch`, { away: true })).status, 200)
+  assert.deepEqual(await users(), [
+    ['smtp.example.net', [], []],
+    ['smtp.example.org', ['example.com'], ['mia@example.com']],
+  ])
+  assert.equal((await save('POST', `/routes/${route}/fallback/switch`, { away: false })).status, 200)
+  assert.deepEqual(await users(), [
+    ['smtp.example.net', ['example.com'], ['mia@example.com']],
+    ['smtp.example.org', [], []],
+  ])
   assert.equal((await save('DELETE', `/routes/${route}`)).status, 200)
+  assert.equal((await save('DELETE', `/routes/${other}`)).status, 200)
   assert.deepEqual(rules(), ['is_local_domain(rcpt_domain)'])
   assert.equal((await save('DELETE', '/mailboxes/mia@example.com')).status, 200)
   assert.equal(server.objects.Account!.length, 2)

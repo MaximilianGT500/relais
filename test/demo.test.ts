@@ -20,6 +20,7 @@ const PLAIN = [
   'incidents',
   'settings',
   'routes',
+  'roundtrips',
   'dns/accounts',
   'dns/zone?domain=emi.example',
   'dns/spread?type=TXT&name=emi.example',
@@ -47,7 +48,7 @@ const ask = async (path: string) => {
 
 before(async () => {
   demo = createDemo(1)
-  relais = await openRelais({ DEMO: 'true' }, demo.network)
+  relais = await openRelais({ DEMO: 'true' }, demo.network, demo.roundtrip)
   visitor = new Browser(relais)
   await demo.begin(relais.ctx)
   for (const { id, enabled } of relais.ctx.scheduler.status()) if (enabled) await relais.ctx.scheduler.trigger(id)

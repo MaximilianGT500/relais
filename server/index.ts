@@ -17,7 +17,7 @@ if (config.DEMO) {
   demo = createDemo()
 }
 
-const relais = await createRelais(config, demo ? { network: demo.network } : {})
+const relais = await createRelais(config, demo ? { network: demo.network, roundtrip: demo.roundtrip } : {})
 if (demo) await demo.begin(relais.ctx)
 relais.start()
 

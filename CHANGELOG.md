@@ -2,6 +2,34 @@
 
 Alle wichtigen Änderungen an Relais stehen in dieser Datei. Die Versionsnummern folgen [Semantic Versioning](https://semver.org/lang/de/).
 
+## 2.3.0 (2026-12-28)
+
+Fällt ein Versandweg aus, stellt Relais auf Wunsch von selbst auf einen anderen um. Dazu gibt es jetzt beliebig viele Testnachrichten. Die Idee kam von [Bennet Gallein](https://github.com/bennetgallein) in [#3](https://github.com/MaximilianGT500/relais/issues/3).
+
+### Neu
+
+- **Ausweichweg je Versandweg**: Kommen mehrere Testnachrichten in Folge nicht oder zu spät an, ziehen Domains und Postfächer auf den Ausweichweg um und später von selbst zurück. Umstellen geht auch von Hand mit einem Klick. Ausgeschaltet, bis du es einrichtest, für Mailcow und Stalwart. [So funktioniert es](docs/dns-und-versand.md#ausweichweg)
+- **SPF für beide Wege**: Unter **Domains** prüft Relais jetzt auch, ob SPF den Ausweichweg erlaubt
+- **Mehrere Testnachrichten**, jede mit eigenem Absender, Ziel, Abstand, Verlauf und Alarm. Unter **Dienste** siehst du alle untereinander
+- **Spam-Ordner und Nachzügler**: Relais findet eine Testnachricht auch im Spam-Ordner und trägt nach, wenn sie erst später ankam
+- **Alarm, wenn ein Versandweg nichts mehr annimmt**, auch ohne Testnachricht
+- **Ruhezeit**: Nachts kommen nur kritische Alarme durch, der Rest danach in einer Nachricht. Zu finden unter **Einstellungen › Benachrichtigungen**
+- **Prometheus**: Messwerte für Testnachrichten und Ausweichwege, dazu beides im Tagesbericht
+
+### Verbessert
+
+- Nach einem Fehlschlag testet Relais zunächst alle 5 Minuten weiter, statt den ganzen Abstand abzuwarten
+- Ist nur das Ziel der Testnachricht nicht erreichbar, steht das so im Alarm
+
+### Behoben
+
+- **Testnachricht**: Ein leerer Absender nimmt jetzt wie beschrieben den Benutzer. Bisher ging dann gar keine Nachricht hinaus
+- **Versanddienste**: Nur Server zum Senden zählen als Dienst. Eine Zustellung an ein Postfach bei Mailgun galt bisher als Versand über Mailgun. Danke an [Bennet Gallein](https://github.com/bennetgallein)
+
+### Update
+
+Mit `sudo relais update` ist nichts weiter zu tun. Deine bisherige Testnachricht bleibt mit Zugang und Verlauf erhalten. Ab wann sie als zu langsam gilt, stellst du jetzt bei ihr selbst ein statt bei der Alarmregel, dein Wert ist übernommen.
+
 ## 2.2.0 (2026-12-25)
 
 Relais gibt es jetzt auch in Hell, und es zeigt Nachrichten, die deine Anwendungen direkt an einen Versanddienst übergeben, getrennt von denen deines Mailservers.

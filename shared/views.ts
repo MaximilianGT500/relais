@@ -18,6 +18,7 @@ import type {
   DmarcSummary,
   DomainChange,
   DomainReport,
+  FallbackItem,
   HostInfo,
   IncidentItem,
   ListingHistory,
@@ -33,7 +34,7 @@ import type {
   ProviderStat,
   QuarantineItem,
   QueueItem,
-  RoundtripRun,
+  RoundtripWatch,
   RspamdError,
   RspamdStat,
   RuleItem,
@@ -256,6 +257,7 @@ export interface RouteEntry extends MailRoute {
   title: Text
   domains: string[]
   mailboxes: string[]
+  fallback: FallbackItem | null
   stats: RouteStats
 }
 
@@ -274,6 +276,7 @@ export interface RouteOverview {
   direct: RouteStats
   domains: RouteDomain[]
   stored: { id: number; type: ServiceType; name: string; region: string | null }[]
+  roundtrips: { id: number; name: string; enabled: boolean; from: string; to: string }[]
 }
 
 export interface LoginGroup {
@@ -304,8 +307,7 @@ export interface ServiceOverview {
   host: Snapshot<HostInfo> | null
   containers: Snapshot<ContainerInfo[]> | null
   bans: Snapshot<BanInfo> | null
-  roundtrip: RoundtripRun[]
-  roundtripEnabled: boolean
+  roundtrips: RoundtripWatch[]
   disk: GaugePoint[]
   sources: SourceStatus[]
 }

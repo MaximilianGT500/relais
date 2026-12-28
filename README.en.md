@@ -41,12 +41,12 @@ For every message of your mail server, Relais shows whether it arrived, where it
 - **Bounces:** 24 causes in plain words, from a full mailbox to the poor reputation of the server IP.
 - **Recipients:** Look up an address and see what arrived, what failed and which suppression list it is on.
 - **Sending services:** Quota, reputation, domains, suppression list and every result from Amazon SES, Brevo, MailerSend, Mailgun, Mailjet, Postmark, Resend, Scaleway TEM, SendGrid, SMTP2GO and SparkPost, including messages that never passed through your mail server.
-- **Sending routes:** Decide per domain or mailbox whether your own server, one of these services or any other server with STARTTLS sends.
+- **Sending routes:** Decide per domain or mailbox whether your own server, one of these services or any other server with STARTTLS sends. If a route fails, Relais switches to another one by itself if you want.
 - **DNS:** Target and actual state for MX, SPF, DKIM, DMARC, MTA-STS, DANE and more. Changes go directly to Amazon Route 53, Cloudflare, deSEC, DigitalOcean, Gandi, Hetzner, INWX, IONOS, netcup, OVHcloud, Porkbun, PowerDNS, Technitium or United Domains.
 - **Mailboxes and aliases:** Create, edit and delete them, with password, storage and sending route.
 - **Spam:** Score and rules from Rspamd for every message, with Mailcow also the quarantine to release from.
-- **Server:** Ports, certificates, twelve blocklists, DMARC and TLS reports, on request a test message at fixed intervals. With Mailcow also containers and disk space.
-- **Alerts:** 24 rules, reported through Discord, Telegram, ntfy, Slack, e-mail or your own webhook, plus a daily report.
+- **Server:** Ports, certificates, twelve blocklists, DMARC and TLS reports, on request test messages at fixed intervals. With Mailcow also containers and disk space.
+- **Alerts:** 26 rules, reported through Discord, Telegram, ntfy, Slack, e-mail or your own webhook, plus quiet hours and a daily report.
 - **Accounts:** Roles for reading and managing, two-factor protection, change history, metrics for Prometheus.
 
 The interface speaks German, English, French, Spanish, Italian and Dutch, in dark or light. Data is stored in SQLite or PostgreSQL.

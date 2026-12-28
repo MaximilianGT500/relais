@@ -1,5 +1,4 @@
 import { rmSync } from 'node:fs'
-import type { RoundtripRun } from '../../shared/types.ts'
 import type { Config } from '../config.ts'
 import type { Context } from '../context.ts'
 import { storeReport } from '../ingest/reports.ts'
@@ -10,9 +9,11 @@ import { serviceOfHost } from '../../shared/routes.ts'
 import type { ServiceType } from '../../shared/services.ts'
 import { parseRelay } from '../mail/mailcow.ts'
 import type { Origin } from '../ingest/services.ts'
+import type { RoundtripRunner } from '../roundtrips/manager.ts'
 import { createKey } from './mailcow.ts'
 import { DemoNetwork } from './network.ts'
 import { Dice } from './random.ts'
+import { demoRunner, fillRoundtrips } from './roundtrips.ts'
 import { Simulation, activity, type Output } from './simulation.ts'
 import { DEMO_PASSWORD, DemoUpstream } from './upstream.ts'
 import { ADDRESSES, DEMO_KEY, DEMO_TOKEN, DOMAINS, HOSTNAME, MAILBOXES, REMOTES } from './world.ts'
@@ -26,6 +27,7 @@ const TICK = 3000
 
 export interface Demo {
   network: DemoNetwork
+  roundtrip: RoundtripRunner
   begin: (ctx: Context) => Promise<void>
   close: () => void
 }
@@ -106,9 +108,9 @@ export function createDemo(days = 10): Demo {
     await settleOldBounces(ctx, now)
     await fillGauges(ctx, now)
     await fillReports(ctx, now)
-    await fillRoundtrip(ctx, now)
     await ctx.db.run("UPDATE rules SET params = ? WHERE type = 'bounce_rate'", [JSON.stringify({ percent: 8, hours: 6, volume: 20 })])
     await ctx.settings.update('mailcow', { url, apiKey: DEMO_KEY, logInterval: 5 })
+    await fillRoundtrips(ctx, now)
     await ctx.settings.update('rspamd', { url: `${url}/rspamd`, password: DEMO_PASSWORD })
     await ctx.settings.update('checks', { hostname: HOSTNAME, addresses: ADDRESSES })
     await ctx.dns.save(null, { provider: 'cloudflare', name: 'Cloudflare', config: { token: DEMO_TOKEN } }, `${url}/cloudflare`)
@@ -133,6 +135,7 @@ export function createDemo(days = 10): Demo {
 
   return {
     network,
+    roundtrip: demoRunner(),
     begin,
     close: () => {
       if (timer) clearInterval(timer)
@@ -370,23 +373,4 @@ async function fillReports(ctx: Context, now: number) {
       await storeReport(ctx, { kind: 'tls', report: parseTlsReport(source) })
     }
   }
-}
-
-async function fillRoundtrip(ctx: Context, now: number) {
-  const dice = new Dice(5150)
-  const runs: RoundtripRun[] = Array.from({ length: 48 }, (_, index) => {
-    const sendMs = Math.round(dice.between(420, 980))
-    const slow = index === 17
-    return {
-      at: now - 4 * MINUTE - index * 30 * MINUTE,
-      ok: true,
-      sendMs,
-      deliverMs: sendMs + Math.round(slow ? 48_000 : dice.between(2200, 5200)),
-      spf: 'pass',
-      dkim: 'pass',
-      dmarc: 'pass',
-      error: null,
-    }
-  })
-  await ctx.snapshots.put('roundtrip', runs)
 }

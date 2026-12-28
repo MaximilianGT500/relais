@@ -7,7 +7,7 @@ You set up all connections in the browser. For each one Relais checks the creden
 - [Sending services](#sending-services): [Amazon SES](#amazon-ses) and ten others
 - [DNS providers](#dns-providers)
 - [DMARC mailbox](#dmarc-mailbox)
-- [Test message](#test-message)
+- [Test messages](#test-messages)
 - [Alerts on your phone](#alerts-on-your-phone)
 
 Only the mail server is required. You add everything else whenever you like.
@@ -169,12 +169,23 @@ Relais can fetch a mailbox that receives DMARC and TLS reports, complaints and e
 
 Stalwart evaluates reports itself. Relais takes them over without a separate mailbox.
 
-## Test message
+## Test messages
 
-At fixed intervals, Relais sends a message to an external mailbox and measures whether and how fast it arrives. You set this up under **Settings › Test message**. You need a mailbox on your server for sending and one at another provider for receiving.
+At fixed intervals, Relais sends a message to an external mailbox and measures whether and how fast it arrives. You set this up under **Settings › Test messages**. You need a mailbox on your server for sending and one at another provider for receiving.
+
+You can create as many as you like, for example one per [sending route](dns-and-sending.md#sending-routes). Each has its own sender, target, interval, history and alert. **Duplicate** takes over all details including the passwords, so you only change the sender.
+
+- **After a failure** Relais keeps testing every 5 minutes, at most five times, then your interval applies again.
+- **The spam folder** is searched as well. If the message lands there, Relais reports it as a separate alert.
+- **If it arrives later**, Relais adds the transit time and deletes the message.
+- **If the target cannot be reached**, for example because of a changed password, the alert says so. It does not count as an outage of your sending.
+
+The history is under **Services**. With a test message, Relais can also switch to a [fallback route](dns-and-sending.md#fallback-route) during an outage if you want.
 
 ## Alerts on your phone
 
 Under **Alerts** you decide what Relais reports and where: Discord, Telegram, ntfy, Slack, e-mail or your own webhook. A test message shows whether the channel works.
+
+With **quiet hours** under **Settings › Notifications**, only critical alerts get through at night. Relais sends the rest in a single message afterwards. The time of the server applies.
 
 Do not send alerts only by e-mail through the same server. If it is down, the alert will not arrive either.
